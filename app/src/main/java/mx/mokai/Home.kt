@@ -17,6 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Archive
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -27,13 +29,14 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Savings
-import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SortByAlpha
+import androidx.compose.material.icons.rounded.Sort
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -54,6 +57,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -83,6 +89,7 @@ private enum class Filter(val label: String, val kind: Kind?) {
 
 private val FILTERS: List<Filter> = Filter.values().toList()
 private val KINDS: List<Kind> = Kind.values().toList()
+private val SORT_LABELS = listOf("Actividad reciente", "Fecha de creación", "Nombre", "Saldo", "Tipo")
 private val DIACRITICS = Regex("\\p{M}+")
 
 private data class Totals(
@@ -134,46 +141,59 @@ private fun totalsOf(accounts: List<Account>): Totals {
     return Totals(savings = savings, investment = investment, owed = owed, lent = lent)
 }
 
+private fun comparatorOf(book: Book): Comparator<Account> {
+    val order = book.accounts.withIndex().associate { it.value.id to it.index }
+    val base: Comparator<Account> = when (book.sort.coerceIn(0, SORT_LABELS.lastIndex)) {
+        1 -> compareBy<Account> { it.date }.thenBy { normalizeText(it.name) }.thenBy { it.id }
+        2 -> compareBy<Account> { normalizeText(it.name) }.thenBy { it.date }.thenBy { it.id }
+        3 -> compareBy<Account> { it.balance }.thenBy { normalizeText(it.name) }.thenBy { it.id }
+        4 -> compareBy<Account> { it.kind.ordinal }.thenBy { normalizeText(it.name) }.thenBy { it.id }
+        else -> compareBy<Account> { order[it.id] ?: Int.MAX_VALUE }.thenBy { it.id }
+    }
+    val directed = if (book.reverse) base.reversed() else base
+    return compareByDescending<Account> { it.pinned }.then(directed)
+}
+
 @Composable
 fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (Kind) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
+    var showSearch by rememberSaveable { mutableStateOf(false) }
     var filterIndex by rememberSaveable { mutableStateOf(0) }
-    var sortByName by rememberSaveable { mutableStateOf(false) }
     var showSheet by rememberSaveable { mutableStateOf(false) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     val filter = FILTERS.getOrElse(filterIndex) { Filter.ALL }
     val hidden = book.hidden
-    val active = book.accounts.filter { !it.archived }
+    val active = remember(book.accounts) { book.accounts.filter { !it.archived } }
     val totals = remember(book.accounts) { totalsOf(book.accounts) }
     val needle = normalizeText(query)
-    val comparator = if (sortByName) {
-        compareBy<Account> { normalizeText(it.name) }.thenByDescending { it.date }
-    } else {
-        compareByDescending<Account> { it.date }.thenBy { normalizeText(it.name) }
+    val comparator = remember(book.accounts, book.sort, book.reverse) { comparatorOf(book) }
+    val visible = remember(book.accounts, filter, needle, comparator) {
+        active.filter { account ->
+            (filter.kind == null || account.kind == filter.kind) && matchesQuery(account, needle)
+        }.sortedWith(comparator)
     }
-    val matching = active.filter { account ->
-        (filter.kind == null || account.kind == filter.kind) && matchesQuery(account, needle)
-    }
-    val visible = matching.filter { it.pinned }.sortedWith(comparator) +
-        matching.filter { !it.pinned }.sortedWith(comparator)
 
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
-            columns = if (book.grid) GridCells.Adaptive(minSize = 148.dp) else GridCells.Fixed(1),
+            columns = if (book.grid) GridCells.Adaptive(minSize = 136.dp) else GridCells.Fixed(1),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
             horizontalArrangement = Arrangement.spacedBy(if (book.grid) 12.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (book.grid) 12.dp else 8.dp)
         ) {
             item(key = "header", span = { GridItemSpan(maxLineSpan) }) {
                 HomeHeader(
                     book = book,
-                    activeCount = active.size,
                     query = query,
+                    showSearch = showSearch,
                     onQueryChange = { query = it },
-                    onToggleHidden = { change(book.copy(hidden = !book.hidden)) },
-                    onToggleGrid = { change(book.copy(grid = !book.grid)) }
+                    onShowSearch = { showSearch = it },
+                    onCloseSearch = {
+                        query = ""
+                        showSearch = false
+                    },
+                    onToggleHidden = { change(book.copy(hidden = !book.hidden)) }
                 )
             }
             if (book.summary) {
@@ -184,9 +204,16 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
             item(key = "filters", span = { GridItemSpan(maxLineSpan) }) {
                 FilterRow(
                     filter = filter,
-                    onFilter = { filterIndex = it.ordinal },
-                    sortByName = sortByName,
-                    onToggleSort = { sortByName = !sortByName }
+                    onFilter = { filterIndex = it.ordinal }
+                )
+            }
+            item(key = "accountsBar", span = { GridItemSpan(maxLineSpan) }) {
+                AccountsBar(
+                    activeCount = active.size,
+                    book = book,
+                    onSort = { change(book.copy(sort = it)) },
+                    onReverse = { change(book.copy(reverse = !book.reverse)) },
+                    onToggleGrid = { change(book.copy(grid = !book.grid)) }
                 )
             }
             if (visible.isEmpty()) {
@@ -195,6 +222,7 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
                         hasAccounts = active.isNotEmpty(),
                         onClear = {
                             query = ""
+                            showSearch = false
                             filterIndex = Filter.ALL.ordinal
                         }
                     )
@@ -250,26 +278,25 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
 @Composable
 private fun HomeHeader(
     book: Book,
-    activeCount: Int,
     query: String,
+    showSearch: Boolean,
     onQueryChange: (String) -> Unit,
-    onToggleHidden: () -> Unit,
-    onToggleGrid: () -> Unit
+    onShowSearch: (Boolean) -> Unit,
+    onCloseSearch: () -> Unit,
+    onToggleHidden: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(showSearch) {
+        if (showSearch) runCatching { focusRequester.requestFocus() }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "Mokai",
-                    style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "$activeCount ${if (activeCount == 1) "cuenta activa" else "cuentas activas"}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Mokai",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
             FilledTonalIconButton(onClick = onToggleHidden) {
                 Icon(
                     imageVector = if (book.hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
@@ -277,34 +304,34 @@ private fun HomeHeader(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            FilledTonalIconButton(onClick = onToggleGrid) {
+            FilledTonalIconButton(
+                onClick = {
+                    if (showSearch) onCloseSearch() else onShowSearch(true)
+                }
+            ) {
                 Icon(
-                    imageVector = if (book.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-                    contentDescription = if (book.grid) "Ver como lista" else "Ver como cuadrícula"
+                    imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
+                    contentDescription = if (showSearch) "Cerrar búsqueda" else "Buscar cuentas"
                 )
             }
         }
-        Spacer(Modifier.height(14.dp))
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Buscar cuentas") },
-            leadingIcon = {
-                Icon(Icons.Rounded.Search, contentDescription = null)
-            },
-            trailingIcon = if (query.isNotEmpty()) {
-                {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Limpiar búsqueda")
+        if (showSearch) {
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                placeholder = { Text("Buscar cuentas") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    IconButton(onClick = onCloseSearch) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Cerrar y limpiar búsqueda")
                     }
-                }
-            } else {
-                null
-            },
-            singleLine = true,
-            shape = MaterialTheme.shapes.extraLarge
-        )
+                },
+                singleLine = true,
+                shape = MaterialTheme.shapes.extraLarge
+            )
+        }
     }
 }
 
@@ -313,128 +340,211 @@ private fun SummaryCard(totals: Totals, hidden: Boolean) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh
+        color = MaterialTheme.colorScheme.surfaceContainerLow
     ) {
-        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Column(Modifier.padding(12.dp)) {
             Text(
                 text = "Totales activos",
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
-            SummaryRow(
-                icon = Icons.Rounded.Savings,
-                label = "Ahorro",
-                value = money(totals.savings, hidden),
-                tint = MaterialTheme.colorScheme.primary
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SummaryRow(
-                icon = Icons.Rounded.TrendingUp,
-                label = "Inversión",
-                value = money(totals.investment, hidden),
-                tint = MaterialTheme.colorScheme.tertiary
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SummaryRow(
-                icon = Icons.Rounded.CreditCard,
-                label = "Debo",
-                value = money(totals.owed, hidden),
-                tint = MaterialTheme.colorScheme.error
-            )
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SummaryRow(
-                icon = Icons.Rounded.AccountBalanceWallet,
-                label = "Me deben",
-                value = money(totals.lent, hidden),
-                tint = MaterialTheme.colorScheme.secondary
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SummaryTile(
+                    icon = Icons.Rounded.Savings,
+                    label = "Ahorro",
+                    value = money(totals.savings, hidden),
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryTile(
+                    icon = Icons.Rounded.TrendingUp,
+                    label = "Inversión",
+                    value = money(totals.investment, hidden),
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SummaryTile(
+                    icon = Icons.Rounded.CreditCard,
+                    label = "Debo",
+                    value = money(totals.owed, hidden),
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f)
+                )
+                SummaryTile(
+                    icon = Icons.Rounded.AccountBalanceWallet,
+                    label = "Me deben",
+                    value = money(totals.lent, hidden),
+                    tint = MaterialTheme.colorScheme.secondary,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryTile(
+    icon: ImageVector,
+    label: String,
+    value: String,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    val valueStyle = when {
+        value.length > 14 -> MaterialTheme.typography.labelMedium
+        value.length > 11 -> MaterialTheme.typography.labelLarge
+        else -> MaterialTheme.typography.titleSmall
+    }
+    Surface(
+        modifier = modifier,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    ) {
+        Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = tint,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = value,
+                style = valueStyle,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun SummaryRow(icon: ImageVector, label: String, value: String, tint: Color) {
+private fun FilterRow(filter: Filter, onFilter: (Filter) -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(20.dp)
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+        FILTERS.forEach { option ->
+            FilterChip(
+                selected = option == filter,
+                onClick = { onFilter(option) },
+                label = { Text(option.label) },
+                shape = CircleShape,
+                leadingIcon = if (option == filter) {
+                    {
+                        Icon(
+                            imageVector = Icons.Rounded.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else {
+                    null
+                }
+            )
+        }
     }
 }
 
 @Composable
-private fun FilterRow(
-    filter: Filter,
-    onFilter: (Filter) -> Unit,
-    sortByName: Boolean,
-    onToggleSort: () -> Unit
+private fun AccountsBar(
+    activeCount: Int,
+    book: Book,
+    onSort: (Int) -> Unit,
+    onReverse: () -> Unit,
+    onToggleGrid: () -> Unit
 ) {
+    var sortExpanded by rememberSaveable { mutableStateOf(false) }
+    val selectedSort = book.sort.coerceIn(0, SORT_LABELS.lastIndex)
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            FILTERS.forEach { option ->
-                FilterChip(
-                    selected = option == filter,
-                    onClick = { onFilter(option) },
-                    label = { Text(option.label) },
-                    shape = CircleShape,
-                    leadingIcon = if (option == filter) {
-                        {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "Mis cuentas",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "$activeCount",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1
+            )
+        }
+        Spacer(Modifier.width(4.dp))
+        Box {
+            FilledTonalIconButton(onClick = { sortExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Rounded.Sort,
+                    contentDescription = "Ordenar cuentas"
+                )
+            }
+            DropdownMenu(
+                expanded = sortExpanded,
+                onDismissRequest = { sortExpanded = false }
+            ) {
+                SORT_LABELS.forEachIndexed { index, label ->
+                    DropdownMenuItem(
+                        text = { Text(label) },
+                        leadingIcon = {
+                            if (selectedSort == index) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSort(index)
+                            sortExpanded = false
                         }
-                    } else {
-                        null
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                DropdownMenuItem(
+                    text = { Text(if (book.reverse) "Orden invertido" else "Orden normal") },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = if (book.reverse) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    onClick = {
+                        onReverse()
+                        sortExpanded = false
                     }
                 )
             }
         }
-        Spacer(Modifier.width(4.dp))
-        TextButton(
-            onClick = onToggleSort,
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
-        ) {
+        Spacer(Modifier.width(8.dp))
+        FilledTonalIconButton(onClick = onToggleGrid) {
             Icon(
-                imageVector = if (sortByName) Icons.Rounded.SortByAlpha else Icons.Rounded.Schedule,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-            Text(
-                text = "Orden: ${if (sortByName) "Nombre" else "Reciente"}",
-                style = MaterialTheme.typography.labelMedium,
-                maxLines = 1
+                imageVector = if (book.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
+                contentDescription = if (book.grid) "Ver como lista" else "Ver como cuadrícula"
             )
         }
     }
@@ -532,11 +642,13 @@ private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             }
         }
         Spacer(Modifier.width(10.dp))
+        val amount = money(account.balance, hidden)
         Text(
-            text = money(account.balance, hidden),
-            style = MaterialTheme.typography.titleMedium,
+            text = amount,
+            style = if (amount.length > 12) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -583,9 +695,10 @@ private fun AccountTile(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Spacer(Modifier.height(2.dp))
+        val amount = money(account.balance, hidden)
         Text(
-            text = money(account.balance, hidden),
-            style = MaterialTheme.typography.titleMedium,
+            text = amount,
+            style = if (amount.length > 12) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -727,7 +840,7 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
     ) {
         Text(
             text = "Ajustes",
-            style = MaterialTheme.typography.headlineLarge,
+            style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(4.dp))
@@ -786,6 +899,8 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                 )
             }
         }
+        Spacer(Modifier.height(12.dp))
+        AppearanceSettings(book, change)
 
         SectionTitle("Privacidad y vista")
         Surface(
@@ -809,6 +924,9 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                 )
             }
         }
+
+        SectionTitle("Datos y preferencias")
+        BackupSettings(book, change)
 
         SectionTitle("Cuentas archivadas")
         Surface(
@@ -915,6 +1033,22 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Spacer(Modifier.height(12.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Spacer(Modifier.height(12.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Versión",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "0.2.0",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -996,7 +1130,8 @@ private fun ArchivedRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             text = money(account.balance, hidden),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 1
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }

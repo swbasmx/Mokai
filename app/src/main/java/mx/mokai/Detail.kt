@@ -4,7 +4,7 @@ package mx.mokai
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,17 +63,18 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.LocalDate
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -82,7 +83,14 @@ private val MONTHS_ES = listOf(
     "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"
 )
 
-private val COVER_HEIGHT = 236.dp
+private fun dayLabel(date: LocalDate): String {
+    val today = LocalDate.now()
+    return when (date) {
+        today -> "Hoy"
+        today.minusDays(1) -> "Ayer"
+        else -> date.display()
+    }
+}
 
 @Composable
 fun Detail(
@@ -95,27 +103,25 @@ fun Detail(
     movement: (Entry?, Boolean, String) -> Unit
 ) {
     val listState = rememberLazyListState()
-    val density = LocalDensity.current
-    val coverPx = with(density) { COVER_HEIGHT.toPx() }
+    val repeat = LocalRepeat.current
 
-    val collapse by remember(coverPx) {
+    val collapse by remember(listState) {
         derivedStateOf {
             val info = listState.layoutInfo
             val cover = info.visibleItemsInfo.firstOrNull { it.index == 0 }
             when {
-                cover != null -> ((-cover.offset).toFloat() / (coverPx * 0.72f)).coerceIn(0f, 1f)
+                cover != null -> {
+                    val span = (cover.size * 0.72f).coerceAtLeast(1f)
+                    ((-cover.offset).toFloat() / span).coerceIn(0f, 1f)
+                }
                 info.visibleItemsInfo.isEmpty() -> 0f
                 else -> 1f
             }
         }
     }
 
-    LaunchedEffect(account.id) {
-        listState.scrollToItem(0)
-    }
-
-    var section by remember(account.id) { mutableStateOf("") }
-    var query by remember(account.id) { mutableStateOf("") }
+    var section by rememberSaveable(account.id) { mutableStateOf("") }
+    var query by rememberSaveable(account.id) { mutableStateOf("") }
     var createSection by remember { mutableStateOf(false) }
     var renameSection by remember { mutableStateOf<String?>(null) }
 
@@ -123,7 +129,7 @@ fun Detail(
     val moveSection = if (account.kind == Kind.PROJECT) activeSection else ""
     val q = query.trim()
 
-    val filtered = remember(account.entries, activeSection, q) {
+    val filtered = remember(account.entries, activeSection, q, hidden) {
         val bySection = if (activeSection.isEmpty()) {
             account.entries
         } else {
@@ -137,8 +143,9 @@ fun Detail(
                 entry.title.contains(q, ignoreCase = true) ||
                     entry.section.contains(q, ignoreCase = true) ||
                     entry.date.display().contains(q, ignoreCase = true) ||
-                    unsigned.contains(q, ignoreCase = true) ||
-                    money(entry.amount, false).contains(q, ignoreCase = true)
+                    dayLabel(entry.date).contains(q, ignoreCase = true) ||
+                    (!hidden && (unsigned.contains(q, ignoreCase = true) ||
+                    money(entry.amount, false).contains(q, ignoreCase = true)))
             }
         }
         searched.sortedWith(compareByDescending<Entry> { it.date })
@@ -155,6 +162,16 @@ fun Detail(
     }
     val sectionCount = remember(account.entries, activeSection) {
         if (activeSection.isEmpty()) account.entries.size else account.entries.count { it.section == activeSection }
+    }
+
+    fun moveSection(name: String, delta: Int) {
+        val index = account.sections.indexOf(name)
+        val target = index + delta
+        if (index < 0 || target !in account.sections.indices) return
+        val reordered = account.sections.toMutableList()
+        val moved = reordered.removeAt(index)
+        reordered.add(target, moved)
+        save(account.copy(sections = reordered))
     }
 
     Column(
@@ -177,25 +194,11 @@ fun Detail(
             contentPadding = PaddingValues(bottom = 32.dp)
         ) {
             item(key = "cover") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(COVER_HEIGHT),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Cover(
-                        account,
-                        Modifier
-                            .size(190.dp)
-                            .graphicsLayer {
-                                val scale = 1f - 0.42f * collapse
-                                scaleX = scale
-                                scaleY = scale
-                                alpha = (1f - collapse * 1.3f).coerceIn(0f, 1f)
-                                translationY = -28.dp.toPx() * collapse
-                            }
-                    )
-                }
+                Box(Modifier.fillMaxWidth().padding(16.dp).graphicsLayer {
+                    scaleX = 1f - collapse * .18f
+                    scaleY = scaleX
+                    alpha = 1f - collapse
+                }, contentAlignment = Alignment.Center) { DetailCover(account) }
             }
 
             item(key = "info") {
@@ -204,7 +207,7 @@ fun Detail(
 
             when (account.kind) {
                 Kind.DEBT -> item(key = "progress") {
-                    DebtProgress(account, hidden)
+                    DebtProgress(account, hidden, onSettle = save)
                 }
                 Kind.SAVING -> item(key = "progress") {
                     SavingProgress(account, hidden)
@@ -226,7 +229,8 @@ fun Detail(
                         hidden = hidden,
                         onSelect = { section = it },
                         onCreate = { createSection = true },
-                        onRename = { renameSection = it }
+                        onRename = { renameSection = it },
+                        onMove = { name, delta -> moveSection(name, delta) }
                     )
                 }
             }
@@ -259,7 +263,8 @@ fun Detail(
                         EntryCard(
                             entry = entry,
                             hidden = hidden,
-                            onClick = { movement(entry, entry.amount < 0, entry.section) }
+                            onClick = { movement(entry, entry.amount < 0, entry.section) },
+                            onRepeat = { repeat(entry) }
                         )
                     }
                 }
@@ -502,7 +507,7 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
         Spacer(Modifier.height(2.dp))
         Text(
             text = money(account.balance, hidden),
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
@@ -510,7 +515,7 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
 }
 
 @Composable
-private fun DebtProgress(account: Account, hidden: Boolean) {
+private fun DebtProgress(account: Account, hidden: Boolean, onSettle: (Account) -> Unit) {
     val total = account.total
     val paid = account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
     val pending = (total - paid).coerceAtLeast(0L)
@@ -520,6 +525,10 @@ private fun DebtProgress(account: Account, hidden: Boolean) {
         total == 0L -> "Sin movimientos"
         settled -> "Liquidada"
         else -> "${(ratio * 100).roundToInt()}% abonado"
+    }
+    var confirmSettle by remember { mutableStateOf(false) }
+    val lastPayment = remember(account.entries) {
+        account.entries.filter { it.amount < 0 }.maxByOrNull { it.date }
     }
 
     Card(
@@ -558,81 +567,72 @@ private fun DebtProgress(account: Account, hidden: Boolean) {
                 ProgressStat("Abonado", money(paid, hidden), Modifier.weight(1f))
                 ProgressStat("Pendiente", money(pending, hidden), Modifier.weight(1f), alignEnd = true)
             }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "Último abono",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = lastPayment?.let { payment ->
+                    "${payment.title.ifBlank { "Abono" }} · ${money(abs(payment.amount), hidden)} · ${dayLabel(payment.date)}"
+                } ?: "Sin abonos registrados",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (account.balance > 0L) {
+                Spacer(Modifier.height(12.dp))
+                OutlinedButton(
+                    onClick = { confirmSettle = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape
+                ) {
+                    Text("Liquidar")
+                }
+            }
         }
+    }
+
+    if (confirmSettle && account.balance > 0L) {
+        val amount = account.balance
+        AlertDialog(
+            onDismissRequest = { confirmSettle = false },
+            title = { Text("¿Liquidar cuenta?") },
+            text = {
+                Text("Se registrará un movimiento de ${money(amount, hidden)} para saldar «${account.name}».")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSettle = false
+                        if (account.balance > 0L) {
+                            val today = LocalDate.now()
+                            val date = if (today.isBefore(account.date)) account.date else today
+                            val entry = Entry(
+                                amount = -account.balance,
+                                title = "Liquidación",
+                                date = date
+                            )
+                            onSettle(account.copy(entries = account.entries + entry))
+                        }
+                    }
+                ) {
+                    Text("Liquidar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSettle = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }
 
 @Composable
 private fun SavingProgress(account: Account, hidden: Boolean) {
-    val goal = account.goal
-    val saved = account.balance
-    val hasGoal = goal > 0L
-    val ratio = if (hasGoal) (saved.toDouble() / goal).coerceIn(0.0, 1.0).toFloat() else 0f
-    val remaining = if (hasGoal) (goal - saved).coerceAtLeast(0L) else 0L
-    val done = hasGoal && remaining == 0L
-    val status = when {
-        !hasGoal -> "Sin meta definida"
-        done -> "Meta cumplida"
-        else -> "${(ratio * 100).roundToInt()}% de la meta"
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                text = account.label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = status,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (done) FontWeight.SemiBold else FontWeight.Normal
-            )
-            Spacer(Modifier.height(12.dp))
-            if (hasGoal) {
-                LinearProgressIndicator(
-                    progress = { ratio },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(CircleShape)
-                )
-                Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    ProgressStat("Meta", money(goal, hidden), Modifier.weight(1f))
-                    ProgressStat("Ahorro libre", money(saved, hidden), Modifier.weight(1f))
-                    ProgressStat("Faltante", money(remaining, hidden), Modifier.weight(1f), alignEnd = true)
-                }
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Ahorro libre",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = money(saved, hidden),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
-        }
-    }
+    SavingsPanel(account, hidden)
 }
 
 @Composable
@@ -769,8 +769,10 @@ private fun ProjectSections(
     hidden: Boolean,
     onSelect: (String) -> Unit,
     onCreate: () -> Unit,
-    onRename: (String) -> Unit
+    onRename: (String) -> Unit,
+    onMove: (String, Int) -> Unit
 ) {
+    val selectedIndex = sections.indexOf(selected)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -792,7 +794,7 @@ private fun ProjectSections(
                         selected = selected.isEmpty(),
                         onClick = { onSelect("") },
                         label = { Text("Todas") },
-                        shape = CircleShape
+                        shape = RoundedCornerShape(50)
                     )
                 }
                 items(items = sections, key = { "section:$it" }) { name ->
@@ -807,11 +809,31 @@ private fun ProjectSections(
                             )
                         },
                         modifier = Modifier.widthIn(max = 200.dp),
-                        shape = CircleShape
+                        shape = RoundedCornerShape(50)
                     )
                 }
             }
             if (selected.isNotEmpty()) {
+                IconButton(
+                    onClick = { onMove(selected, -1) },
+                    enabled = selectedIndex > 0
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = "Subir sección",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                IconButton(
+                    onClick = { onMove(selected, 1) },
+                    enabled = selectedIndex in 0 until sections.lastIndex
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowDownward,
+                        contentDescription = "Bajar sección",
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
                 IconButton(onClick = { onRename(selected) }) {
                     Icon(
                         imageVector = Icons.Rounded.Edit,
@@ -993,12 +1015,16 @@ private fun MonthHeader(year: Int, month: Int) {
 private fun EntryCard(
     entry: Entry,
     hidden: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onRepeat: () -> Unit
 ) {
+    var menu by remember(entry.id) { mutableStateOf(false) }
     val negative = entry.amount < 0
+    val title = entry.title.ifBlank { "Sin título" }
+    val section = entry.section.trim()
     val meta = buildList {
-        add(entry.date.display())
-        if (entry.section.isNotBlank()) add(entry.section)
+        add(dayLabel(entry.date))
+        if (section.isNotEmpty() && !section.equals(title, ignoreCase = true)) add(section)
     }.joinToString(" · ")
 
     Card(
@@ -1013,8 +1039,11 @@ private fun EntryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onClick)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onRepeat
+                )
+                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -1045,7 +1074,7 @@ private fun EntryCard(
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = entry.title.ifBlank { "Sin título" },
+                    text = title,
                     style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
@@ -1068,6 +1097,26 @@ private fun EntryCard(
                 color = if (negative) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 maxLines = 1
             )
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Opciones del movimiento"
+                    )
+                }
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("Repetir movimiento") },
+                        onClick = {
+                            menu = false
+                            onRepeat()
+                        }
+                    )
+                }
+            }
         }
     }
 }

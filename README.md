@@ -35,4 +35,11 @@ GitHub Actions publica **Mokai.apk** firmado y su suma SHA-256 en [Releases](htt
 
 ## Nota importante
 
-Los datos se almacenan localmente en el dispositivo y no cuentan con respaldo. No desinstales la app si necesitas conservar la información.
+Instala la actualización sobre la versión anterior. En **Ajustes → Copias de seguridad** puedes guardar un archivo `.mokai` con movimientos, ajustes y portadas. Contiene datos sin cifrar: guárdalo en una ubicación privada fuera de la app. Al restaurar, comprueba el resumen antes de confirmar. La copia preventiva local permite volver al estado anterior y se reemplaza con cada restauración.
+
+## Novedades en 0.2.0
+
+- Temas, color personalizado, modo AMOLED y portadas ajustables.
+- Inicio compacto con filtros a todo el ancho, búsqueda desplegable y orden persistente.
+- Registro rápido, formulario completo, repetición de movimientos y opción de deshacer.
+- Gastos con el nombre de la sección, metas con fecha y resumen mensual, y liquidación de deudas.

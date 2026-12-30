@@ -63,6 +63,7 @@ internal fun encodeBook(book: Book): String {
                 .put("entries", entries)
                 .put("pinned", account.pinned)
                 .put("archived", account.archived)
+                .put("target", account.target?.toString() ?: "")
         )
     }
 
@@ -73,6 +74,15 @@ internal fun encodeBook(book: Book): String {
         .put("photoColors", book.photoColors)
         .put("hidden", book.hidden)
         .put("theme", book.theme)
+        .put("palette", book.palette)
+        .put("customColor", book.customColor)
+        .put("amoled", book.amoled)
+        .put("coverSize", book.coverSize)
+        .put("coverShape", book.coverShape)
+        .put("sort", book.sort)
+        .put("reverse", book.reverse)
+        .put("haptics", book.haptics)
+        .put("compactMoney", book.compactMoney)
         .toString()
 }
 
@@ -114,7 +124,8 @@ internal fun decodeBook(text: String): Book {
             sections = sections,
             entries = entries,
             pinned = o.getBoolean("pinned"),
-            archived = o.getBoolean("archived")
+            archived = o.getBoolean("archived"),
+            target = o.optString("target").takeIf { it.isNotBlank() }?.let { LocalDate.parse(it) }
         )
     }
 
@@ -124,6 +135,15 @@ internal fun decodeBook(text: String): Book {
         summary = root.getBoolean("summary"),
         photoColors = root.getBoolean("photoColors"),
         hidden = root.getBoolean("hidden"),
-        theme = root.getInt("theme")
+        theme = root.getInt("theme"),
+        palette = root.optInt("palette", 0).coerceIn(0, 13),
+        customColor = root.optInt("customColor", Book().customColor),
+        amoled = root.optBoolean("amoled", false),
+        coverSize = root.optInt("coverSize", 1).coerceIn(0, 2),
+        coverShape = root.optInt("coverShape", 0).coerceIn(0, 2),
+        sort = root.optInt("sort", 0).coerceIn(0, 4),
+        reverse = root.optBoolean("reverse", false),
+        haptics = root.optBoolean("haptics", true),
+        compactMoney = root.optBoolean("compactMoney", false)
     )
 }

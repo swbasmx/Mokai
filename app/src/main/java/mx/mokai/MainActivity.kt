@@ -14,11 +14,11 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
@@ -60,11 +60,12 @@ class Ledger(app: Application) : AndroidViewModel(app) {
                     book
                 }
             }
-            restored.onSuccess { data = it }.onFailure { failure = true }
+            restored.onSuccess { compactAmounts.value = it.compactMoney; data = it }.onFailure { failure = true }
         }
     }
 
     fun change(next: Book) {
+        compactAmounts.value = next.compactMoney
         data = next
         pending.trySend(next)
     }
@@ -91,7 +92,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
             if (book == null) {
-                MaterialTheme(colorScheme = scheme(dark, Emerald)) {
+                MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
                     Surface(Modifier.fillMaxSize()) {
                         Box(contentAlignment = Alignment.Center) {
                             if (ledger.failure) Button(onClick = ledger::reload) {
@@ -105,24 +106,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val Emerald = Color(0xFF00745D)
+val LocalBook = compositionLocalOf { Book() }
+val LocalRepeat = staticCompositionLocalOf<(Entry) -> Unit> { {} }
 
-private fun scheme(dark: Boolean, accent: Color): ColorScheme {
-    val base = if (dark) darkColorScheme() else lightColorScheme()
-    val ink = if (dark) Color.White else Color.Black
-    val paper = if (dark) Color(0xFF111413) else Color(0xFFFBFDFA)
-    val primary = lerp(accent, ink, if (dark) .56f else if (accent.luminance() > .24f) .55f else .14f)
-    val container = lerp(paper, primary, .2f)
-    val bg = lerp(paper, primary, .035f)
-    return base.copy(primary = primary, onPrimary = paper, primaryContainer = container,
-        onPrimaryContainer = ink, secondary = primary, onSecondary = paper,
-        secondaryContainer = container, onSecondaryContainer = ink, background = bg,
-        surface = bg, surfaceTint = primary, surfaceVariant = lerp(bg, primary, .12f),
-        surfaceContainer = lerp(bg, primary, .08f), surfaceContainerLow = lerp(bg, primary, .05f),
-        surfaceContainerHigh = lerp(bg, primary, .11f), surfaceContainerHighest = lerp(bg, primary, .14f))
-}
-
-private data class Movement(val entry: Entry?, val negative: Boolean, val section: String)
+private data class Movement(val entry: Entry?, val negative: Boolean, val section: String,
+    val seed: Entry? = null, val full: Boolean = entry != null)
 
 @Composable
 private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) -> Unit) {
@@ -134,10 +122,33 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
     val kind = form
     val entry = transaction
     val root = account == null && kind == null
-    val accent = if (account != null && book.photoColors) coverAccent(account) else Emerald
+    val accent = if (account != null && book.photoColors && account.photo.isNotBlank()) coverAccent(account) else null
+    val states = rememberSaveableStateHolder()
+    val host = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val latest by rememberUpdatedState(book)
+    val haptic = LocalHapticFeedback.current
+    fun commit(next: Book, message: String, undo: Boolean) {
+        change(next)
+        if (book.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        host.currentSnackbarData?.dismiss()
+        scope.launch {
+            val action = host.showSnackbar(message, if (undo) "Deshacer" else null, duration = SnackbarDuration.Short)
+            if (action == SnackbarResult.ActionPerformed && latest.accounts == next.accounts) {
+                change(latest.copy(accounts = book.accounts))
+            }
+        }
+    }
     val open: (Account) -> Unit = { selected = it.id }
     val save: (Account) -> Unit = { updated ->
-        change(book.copy(accounts = listOf(updated) + book.accounts.filterNot { it.id == updated.id }))
+        val next = book.copy(accounts = listOf(updated) + book.accounts.filterNot { it.id == updated.id })
+        val deleted = account != null && updated.entries.size < account.entries.size
+        when {
+            deleted -> commit(next, "Movimiento eliminado", true)
+            account != null && account.entries != updated.entries -> commit(next, "Movimiento guardado", true)
+            form != null -> commit(next, "Cuenta guardada", false)
+            else -> change(next)
+        }
         selected = updated.id
         form = null
         transaction = null
@@ -151,8 +162,12 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
         }
     }
     BackHandler(!root || settings, back)
-    MaterialTheme(colorScheme = scheme(dark, accent)) {
-        Scaffold(bottomBar = {
+    val repeat: (Entry) -> Unit = remember { { item ->
+        transaction = Movement(null, item.amount < 0, item.section, item)
+    } }
+    CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat) {
+    MaterialTheme(colorScheme = mokaiColors(book, dark, accent)) {
+        Scaffold(snackbarHost = { SnackbarHost(host) }, bottomBar = {
             if (root) NavigationBar {
                 NavigationBarItem(!settings, { settings = false }, { Icon(Icons.Rounded.Home, null) }, label = { Text("Inicio") })
                 NavigationBarItem(settings, { settings = true }, { Icon(Icons.Rounded.Settings, null) }, label = { Text("Ajustes") })
@@ -161,18 +176,24 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 when {
                     kind != null -> AccountForm(kind, account, save, back)
-                    account != null && entry != null -> MovementForm(account, entry.entry, entry.negative, entry.section, save, back)
-                    account != null -> Detail(account, book.hidden, save, back, { form = account.kind }, {
-                        change(book.copy(accounts = book.accounts.filterNot { it.id == account.id }))
+                    account != null && entry?.full == true -> MovementForm(account, entry.entry, entry.negative, entry.section, save, back, entry.seed)
+                    account != null -> states.SaveableStateProvider(account.id) {
+                        Detail(account, book.hidden, save, back, { form = account.kind }, {
+                        commit(book.copy(accounts = book.accounts.filterNot { it.id == account.id }), "Cuenta eliminada", true)
                         selected = null
-                    }) { item, negative, section -> transaction = Movement(item, negative, section) }
-                    settings -> Settings(book, change, open)
-                    else -> Home(book, change, open) { form = it }
+                        }) { item, negative, section -> transaction = Movement(item, negative, section) }
+                        if (entry != null) Quick(account, entry.negative, entry.section, entry.seed, save, { seed ->
+                            transaction = entry.copy(seed = seed, section = seed.section, full = true)
+                        }, back)
+                    }
+                    settings -> states.SaveableStateProvider("settings") { Settings(book, change, open) }
+                    else -> states.SaveableStateProvider("home") { Home(book, change, open) { form = it } }
                 }
                 if (failure) AlertDialog(onDismissRequest = {}, title = { Text("Cambios sin guardar") },
                     text = { Text("Revisa el espacio disponible antes de cerrar Mokai.") },
                     confirmButton = { TextButton(onClick = { change(book) }) { Text("Reintentar") } })
             }
         }
+    }
     }
 }

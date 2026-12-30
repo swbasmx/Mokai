@@ -34,13 +34,14 @@ jobs:
         run: |
           set -euo pipefail
           cp app/build/outputs/apk/release/app-release.apk Mokai.apk
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Mokai.apk
-          unzip -Z1 Mokai.apk | awk '/^lib\// && !/^lib\/armeabi-v7a\// {exit 1}'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs Mokai.apk | tee "$RUNNER_TEMP/cert.txt"
+          grep -Fq 'certificate SHA-256 digest: c43889fb739f144343560d1701b2493836f577124cf123ac6c9f67f2d09a3afd' "$RUNNER_TEMP/cert.txt"
+          unzip -Z1 Mokai.apk | awk '/^lib\/armeabi-v7a\// {arm=1} /^lib\// && !/^lib\/armeabi-v7a\// {bad=1} END {exit (bad || !arm)}'
           sha256sum Mokai.apk > Mokai.apk.sha256
       - name: Publicar APK en Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="v0.1.$GITHUB_RUN_NUMBER"
+          tag="v$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
           gh release create "$tag" Mokai.apk Mokai.apk.sha256 --target "$GITHUB_SHA" \
             --title "Mokai $tag" --notes "Android 8+ · ARM de 32 bits · MXN. Instala Mokai.apk sin desinstalar la versión anterior."
