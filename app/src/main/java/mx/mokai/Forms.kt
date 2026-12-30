@@ -1,0 +1,1232 @@
+package mx.mokai
+
+import android.app.DatePickerDialog
+import android.content.Context
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DateRange
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Payments
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import java.math.BigDecimal
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.UUID
+import kotlin.math.abs
+
+@Composable
+fun AccountForm(
+    kind: Kind,
+    original: Account?,
+    save: (Account) -> Unit,
+    cancel: () -> Unit
+) {
+    val context = LocalContext.current
+    val creating = original == null
+    val stateKey = original?.id
+
+    var draft by remember(kind, stateKey) {
+        mutableStateOf(original?.copy() ?: Account(kind = kind, name = "", date = LocalDate.now()))
+    }
+    var nameError by remember(kind, stateKey) { mutableStateOf<String?>(null) }
+    var initialText by remember(kind, stateKey) { mutableStateOf("") }
+    var initialError by remember(kind, stateKey) { mutableStateOf<String?>(null) }
+    var interestEnabled by remember(kind, stateKey) { mutableStateOf(false) }
+    var interestText by remember(kind, stateKey) { mutableStateOf("") }
+    var interestError by remember(kind, stateKey) { mutableStateOf<String?>(null) }
+    var prepaidText by remember(kind, stateKey) { mutableStateOf("") }
+    var prepaidError by remember(kind, stateKey) { mutableStateOf<String?>(null) }
+    var goalText by remember(kind, stateKey) { mutableStateOf(plainAmount(original?.goal ?: 0L)) }
+    var goalError by remember(kind, stateKey) { mutableStateOf<String?>(null) }
+    var projectSection by remember(kind, stateKey) { mutableStateOf("") }
+    var attemptedSubmit by remember(kind, stateKey) { mutableStateOf(false) }
+
+    fun submit() {
+        val cleanName = draft.name.trim()
+        var nameErr: String? = null
+        var initialErr: String? = null
+        var interestErr: String? = null
+        var prepaidErr: String? = null
+        var goalErr: String? = null
+
+        if (cleanName.isEmpty()) {
+            nameErr = when (kind) {
+                Kind.DEBT -> "Ingresa el nombre de la persona o tienda."
+                Kind.SAVING -> "Ingresa el nombre del ahorro."
+                Kind.PROJECT -> "Ingresa el nombre de la inversión."
+            }
+        }
+
+        val parsedGoal: Long = if (kind == Kind.SAVING) {
+            val rawGoal = goalText.trim()
+            if (rawGoal.isEmpty()) {
+                0L
+            } else {
+                val value = parseMoney(rawGoal)
+                if (value == null) {
+                    goalErr = "Ingresa una meta válida (máx. 2 decimales)."
+                    0L
+                } else {
+                    value
+                }
+            }
+        } else {
+            draft.goal
+        }
+
+        var debtInitial = 0L
+        var debtInterest = 0L
+        var debtPrepaid = 0L
+        var savingInitial = 0L
+        var projectInitial = 0L
+
+        if (creating) {
+            when (kind) {
+                Kind.DEBT -> {
+                    val rawInitial = initialText.trim()
+                    val parsedInitial = parseMoney(rawInitial)
+                    when {
+                        rawInitial.isEmpty() -> initialErr = "El monto inicial es obligatorio."
+                        parsedInitial == null || parsedInitial <= 0L ->
+                            initialErr = "Ingresa un monto inicial válido mayor a 0."
+                        else -> debtInitial = parsedInitial
+                    }
+
+                    if (interestEnabled) {
+                        val parsedInterest = parseMoney(interestText.trim())
+                        if (parsedInterest == null || parsedInterest <= 0L) {
+                            interestErr = "Ingresa un interés fijo válido mayor a 0."
+                        } else {
+                            debtInterest = parsedInterest
+                        }
+                    }
+
+                    if (prepaidText.isNotBlank()) {
+                        val parsedPrepaid = parseMoney(prepaidText.trim())
+                        when {
+                            parsedPrepaid == null || parsedPrepaid <= 0L ->
+                                prepaidErr = "Ingresa un abono previo válido mayor a 0."
+                            initialErr == null && interestErr == null &&
+                                parsedPrepaid > debtInitial + debtInterest ->
+                                prepaidErr = "El abono previo no puede exceder la deuda inicial."
+                            else -> debtPrepaid = parsedPrepaid
+                        }
+                    }
+                }
+
+                Kind.SAVING -> {
+                    if (initialText.isNotBlank()) {
+                        val parsed = parseMoney(initialText.trim())
+                        if (parsed == null) {
+                            initialErr = "Ingresa un saldo inicial válido (máx. 2 decimales)."
+                        } else {
+                            savingInitial = parsed
+                        }
+                    }
+                }
+
+                Kind.PROJECT -> {
+                    if (initialText.isNotBlank()) {
+                        val parsed = parseMoney(initialText.trim())
+                        if (parsed == null) {
+                            initialErr = "Ingresa una inversión inicial válida (máx. 2 decimales)."
+                        } else {
+                            projectInitial = parsed
+                        }
+                    }
+                }
+            }
+        }
+
+        nameError = nameErr
+        initialError = initialErr
+        interestError = interestErr
+        prepaidError = prepaidErr
+        goalError = goalErr
+        attemptedSubmit = true
+        if (listOfNotNull(nameErr, initialErr, interestErr, prepaidErr, goalErr).isNotEmpty()) return
+
+        val base = draft.copy(kind = kind, name = cleanName, note = draft.note.trim())
+        val result = if (original != null) {
+            // Al editar se conservan los movimientos y las secciones originales.
+            if (kind == Kind.SAVING) base.copy(goal = parsedGoal) else base
+        } else {
+            when (kind) {
+                Kind.DEBT -> {
+                    val entries = buildList {
+                        add(Entry(amount = debtInitial, title = "Deuda inicial", date = draft.date))
+                        if (interestEnabled && debtInterest > 0L) {
+                            add(Entry(amount = debtInterest, title = "Interés fijo (MXN)", date = draft.date))
+                        }
+                        if (debtPrepaid > 0L) {
+                            add(Entry(amount = -debtPrepaid, title = "Abono previo", date = draft.date))
+                        }
+                    }
+                    base.copy(
+                        owedToMe = draft.owedToMe,
+                        goal = 0L,
+                        entries = entries,
+                        sections = emptyList()
+                    )
+                }
+
+                Kind.SAVING -> {
+                    val entries = if (savingInitial > 0L) {
+                        listOf(Entry(amount = savingInitial, title = "Saldo inicial", date = draft.date))
+                    } else {
+                        emptyList()
+                    }
+                    base.copy(goal = parsedGoal, entries = entries, sections = emptyList())
+                }
+
+                Kind.PROJECT -> {
+                    val cleanSection = projectSection.trim()
+                    val entries = if (projectInitial > 0L) {
+                        listOf(
+                            Entry(
+                                amount = projectInitial,
+                                title = "Inversión inicial",
+                                date = draft.date,
+                                section = cleanSection
+                            )
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    val sections = if (cleanSection.isNotEmpty()) {
+                        listOf(cleanSection)
+                    } else {
+                        emptyList()
+                    }
+                    base.copy(goal = 0L, entries = entries, sections = sections)
+                }
+            }
+        }
+        save(result)
+    }
+
+    val hasVisibleErrors = attemptedSubmit &&
+        listOfNotNull(nameError, initialError, interestError, prepaidError, goalError).isNotEmpty()
+
+    val formTitle = when {
+        original == null && kind == Kind.DEBT -> "Nueva deuda"
+        original != null && kind == Kind.DEBT -> "Editar deuda"
+        original == null && kind == Kind.SAVING -> "Nuevo ahorro"
+        original != null && kind == Kind.SAVING -> "Editar ahorro"
+        original == null -> "Nueva inversión"
+        else -> "Editar inversión"
+    }
+    val introIcon = when (kind) {
+        Kind.DEBT -> Icons.Rounded.Payments
+        Kind.SAVING -> Icons.Rounded.Savings
+        Kind.PROJECT -> Icons.Rounded.TrendingUp
+    }
+    val introText = when (kind) {
+        Kind.DEBT -> "Registra lo que debes o lo que te deben. Todos los importes se manejan en pesos mexicanos (MXN)."
+        Kind.SAVING -> "Define tu ahorro, su saldo inicial y la meta que quieres alcanzar."
+        Kind.PROJECT -> "Organiza tu inversión por secciones y lleva el control de sus aportes."
+    }
+    val nameLabel = when (kind) {
+        Kind.DEBT -> "Persona o tienda"
+        Kind.SAVING -> "Nombre del ahorro"
+        Kind.PROJECT -> "Nombre de la inversión"
+    }
+    val namePlaceholder = when (kind) {
+        Kind.DEBT -> if (draft.owedToMe) "Ej. Luis, Abarrotes Central" else "Ej. Ana, Ferretería del Norte"
+        Kind.SAVING -> "Ej. Viaje a Oaxaca"
+        Kind.PROJECT -> "Ej. Local para café"
+    }
+    val notePlaceholder = when (kind) {
+        Kind.DEBT -> "Ej. Acordado en persona, referencia o plazo"
+        Kind.SAVING -> "Ej. Para el enganche de la casa"
+        Kind.PROJECT -> "Ej. Sociedad con dos personas"
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+    ) {
+        FormTopBar(title = formTitle, onCancel = cancel, onSave = { submit() })
+
+        if (hasVisibleErrors) {
+            ErrorBanner(
+                message = "Revisa los campos marcados antes de guardar.",
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 12.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IntroBanner(icon = introIcon, text = introText)
+
+            FormCard(title = "Datos de la cuenta") {
+                if (kind == Kind.DEBT) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Tipo de deuda",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ChoiceButton(
+                                label = "Debo",
+                                selected = !draft.owedToMe,
+                                modifier = Modifier.weight(1f),
+                                onClick = { draft = draft.copy(owedToMe = false) }
+                            )
+                            ChoiceButton(
+                                label = "Me deben",
+                                selected = draft.owedToMe,
+                                modifier = Modifier.weight(1f),
+                                onClick = { draft = draft.copy(owedToMe = true) }
+                            )
+                        }
+                        Text(
+                            text = if (draft.owedToMe) "Te deben dinero a ti." else "Tú debes el dinero.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = {
+                        draft = draft.copy(name = it)
+                        nameError = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("$nameLabel *") },
+                    placeholder = { Text(namePlaceholder) },
+                    singleLine = true,
+                    isError = nameError != null,
+                    supportingText = {
+                        val error = nameError
+                        if (error != null) Text(error) else Text("Obligatorio.")
+                    },
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                OutlinedTextField(
+                    value = draft.note,
+                    onValueChange = { draft = draft.copy(note = it) },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Nota (opcional)") },
+                    placeholder = { Text(notePlaceholder) },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                DateField(
+                    label = "Fecha de inicio",
+                    date = draft.date,
+                    error = null,
+                    onClick = {
+                        openDatePicker(context, draft.date) { picked ->
+                            draft = draft.copy(date = picked)
+                        }
+                    }
+                )
+            }
+
+            if (creating && kind == Kind.DEBT) {
+                FormCard(
+                    title = "Deuda inicial",
+                    subtitle = "El monto inicial se guarda como un movimiento positivo."
+                ) {
+                    MoneyField(
+                        value = initialText,
+                        onValueChange = {
+                            initialText = it
+                            initialError = null
+                            prepaidError = null
+                        },
+                        label = "Monto inicial *",
+                        error = initialError,
+                        hint = "Monto original de la deuda, antes de abonos."
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                interestEnabled = !interestEnabled
+                                interestError = null
+                                prepaidError = null
+                            },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Interés fijo (MXN)",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Opcional. Se registra como un movimiento aparte.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(
+                            checked = interestEnabled,
+                            onCheckedChange = {
+                                interestEnabled = it
+                                interestError = null
+                                prepaidError = null
+                            }
+                        )
+                    }
+
+                    if (interestEnabled) {
+                        MoneyField(
+                            value = interestText,
+                            onValueChange = {
+                                interestText = it
+                                interestError = null
+                                prepaidError = null
+                            },
+                            label = "Interés fijo (MXN)",
+                            error = interestError,
+                            hint = "Se sumará a la deuda como cargo independiente."
+                        )
+                    }
+
+                    MoneyField(
+                        value = prepaidText,
+                        onValueChange = {
+                            prepaidText = it
+                            prepaidError = null
+                        },
+                        label = "Abono previo (opcional)",
+                        error = prepaidError,
+                        hint = "No puede superar el total de la deuda inicial."
+                    )
+                }
+            }
+
+            if (creating && kind == Kind.SAVING) {
+                FormCard(
+                    title = "Ahorro inicial",
+                    subtitle = "Define con cuánto empiezas y la meta que quieres alcanzar."
+                ) {
+                    MoneyField(
+                        value = initialText,
+                        onValueChange = {
+                            initialText = it
+                            initialError = null
+                        },
+                        label = "Saldo inicial (opcional)",
+                        error = initialError,
+                        hint = "Si lo dejas vacío, el ahorro inicia en \$0.00."
+                    )
+                    MoneyField(
+                        value = goalText,
+                        onValueChange = {
+                            goalText = it
+                            goalError = null
+                        },
+                        label = "Meta de ahorro (opcional)",
+                        error = goalError,
+                        hint = "Déjala vacía si aún no defines una meta."
+                    )
+                }
+            }
+
+            if (kind == Kind.SAVING && !creating) {
+                FormCard(
+                    title = "Meta de ahorro",
+                    subtitle = "Puedes ajustar tu meta cuando quieras."
+                ) {
+                    MoneyField(
+                        value = goalText,
+                        onValueChange = {
+                            goalText = it
+                            goalError = null
+                        },
+                        label = "Meta de ahorro (opcional)",
+                        error = goalError,
+                        hint = "Déjala vacía para quitar la meta."
+                    )
+                }
+            }
+
+            if (creating && kind == Kind.PROJECT) {
+                FormCard(
+                    title = "Inversión inicial",
+                    subtitle = "Registra el aporte con el que abre la cuenta y asígnalo a una sección."
+                ) {
+                    MoneyField(
+                        value = initialText,
+                        onValueChange = {
+                            initialText = it
+                            initialError = null
+                        },
+                        label = "Inversión inicial (opcional)",
+                        error = initialError,
+                        hint = "Si lo dejas vacío, la inversión inicia sin movimientos."
+                    )
+                    OutlinedTextField(
+                        value = projectSection,
+                        onValueChange = { projectSection = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Sección (opcional)") },
+                        placeholder = { Text("Ej. Local, Equipo") },
+                        singleLine = true,
+                        supportingText = {
+                            Text("Se agregará a las secciones del proyecto.")
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+            }
+
+            FormCard(
+                title = "Portada",
+                subtitle = "Personaliza la foto, el ícono y el color de la cuenta."
+            ) {
+                CoverEditor(
+                    account = draft,
+                    change = { updated ->
+                        // CoverEditor solo modifica los datos de portada.
+                        draft = draft.copy(
+                            photo = updated.photo,
+                            icon = updated.icon,
+                            color = updated.color
+                        )
+                    }
+                )
+            }
+
+            Spacer(Modifier.height(2.dp))
+        }
+    }
+}
+
+@Composable
+fun MovementForm(
+    account: Account,
+    original: Entry?,
+    negative: Boolean,
+    section: String,
+    save: (Account) -> Unit,
+    cancel: () -> Unit
+) {
+    val context = LocalContext.current
+    val fallbackTitle = remember(account.kind, account.owedToMe, negative) {
+        defaultMovementTitle(account, negative)
+    }
+
+    var amountText by remember(account.id, original?.id, negative) {
+        mutableStateOf(plainAmount(abs(original?.amount ?: 0L)))
+    }
+    var amountError by remember(account.id, original?.id, negative) { mutableStateOf<String?>(null) }
+    var titleText by remember(account.id, original?.id, negative) {
+        mutableStateOf(original?.title?.takeIf { it.isNotBlank() } ?: fallbackTitle)
+    }
+    var date by remember(account.id, original?.id, negative) {
+        mutableStateOf(original?.date ?: LocalDate.now())
+    }
+    var dateError by remember(account.id, original?.id, negative) { mutableStateOf<String?>(null) }
+    var sectionText by remember(account.id, original?.id, negative) {
+        mutableStateOf((original?.section ?: section).trim())
+    }
+    var banner by remember(account.id, original?.id, negative) { mutableStateOf<String?>(null) }
+    var showDeleteDialog by remember(account.id, original?.id, negative) { mutableStateOf(false) }
+
+    val previousAmount = original?.let { entry ->
+        account.entries.firstOrNull { it.id == entry.id }?.amount ?: 0L
+    } ?: 0L
+    val baseBalance = account.balance - previousAmount
+    val parsedCents = parseMoney(amountText)?.takeIf { it > 0L }
+    val delta = parsedCents?.let { if (negative) -it else it }
+    val projectedBalance = delta?.let { baseBalance + it }
+
+    fun submit() {
+        val rawAmount = amountText.trim()
+        val cents = parseMoney(rawAmount)
+        val amountErr = when {
+            rawAmount.isEmpty() -> "Ingresa el importe del movimiento."
+            cents == null || cents <= 0L -> "Ingresa un importe válido mayor a 0 (máx. 2 decimales)."
+            else -> null
+        }
+        val dateErr = if (date.isBefore(account.date)) {
+            "La fecha no puede ser anterior al inicio de la cuenta (${account.date.display()})."
+        } else {
+            null
+        }
+
+        amountError = amountErr
+        dateError = dateErr
+
+        if (amountErr != null || dateErr != null || cents == null) {
+            banner = "Revisa los campos marcados antes de guardar."
+            return
+        }
+
+        val signedAmount = if (negative) -cents else cents
+        val cleanTitle = titleText.trim().ifBlank { fallbackTitle }
+        val cleanSection = if (account.kind == Kind.PROJECT) {
+            sectionText.trim()
+        } else {
+            original?.section ?: ""
+        }
+        val entryId = original?.id
+        val entry = Entry(
+            amount = signedAmount,
+            title = cleanTitle,
+            date = date,
+            section = cleanSection,
+            id = entryId ?: UUID.randomUUID().toString()
+        )
+        val exists = entryId != null && account.entries.any { it.id == entryId }
+        val updatedEntries = if (exists) {
+            account.entries.map { if (it.id == entryId) entry else it }
+        } else {
+            account.entries + entry
+        }
+        val updatedSections = if (
+            account.kind == Kind.PROJECT &&
+            cleanSection.isNotEmpty() &&
+            !account.sections.contains(cleanSection)
+        ) {
+            account.sections + cleanSection
+        } else {
+            account.sections
+        }
+        val updatedAccount = account.copy(entries = updatedEntries, sections = updatedSections)
+
+        if (updatedAccount.balance < 0L) {
+            banner = if (negative) {
+                "El movimiento dejaría la cuenta con saldo negativo. Reduce el importe o registra una entrada."
+            } else {
+                "El movimiento dejaría la cuenta con saldo negativo. Revisa los movimientos de la cuenta."
+            }
+        } else {
+            banner = null
+            save(updatedAccount)
+        }
+    }
+
+    fun deleteOriginal() {
+        val target = original ?: return
+        val remaining = account.entries.filterNot { it.id == target.id }
+        val updatedAccount = account.copy(entries = remaining)
+        if (updatedAccount.balance < 0L) {
+            banner = "No se puede eliminar «${target.title}»: la cuenta quedaría con saldo negativo."
+        } else {
+            banner = null
+            save(updatedAccount)
+        }
+    }
+
+    val formTitle = if (original != null) {
+        "Editar ${fallbackTitle.lowercase()}"
+    } else {
+        "Nuevo ${fallbackTitle.lowercase()}"
+    }
+    val introIcon = if (negative) Icons.Rounded.Remove else Icons.Rounded.Add
+    val introText = if (negative) {
+        "Este movimiento restará del saldo de «${account.name}»."
+    } else {
+        "Este movimiento sumará al saldo de «${account.name}»."
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .imePadding()
+    ) {
+        FormTopBar(title = formTitle, onCancel = cancel, onSave = { submit() })
+
+        if (banner != null) {
+            ErrorBanner(
+                message = banner.orEmpty(),
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 12.dp)
+            )
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(top = 14.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            IntroBanner(icon = introIcon, text = introText)
+
+            FormCard(title = "Movimiento") {
+                MoneyField(
+                    value = amountText,
+                    onValueChange = {
+                        amountText = it
+                        amountError = null
+                        banner = null
+                    },
+                    label = "Importe *",
+                    error = amountError,
+                    hint = if (negative) {
+                        "Escribe solo el monto; se restará del saldo."
+                    } else {
+                        "Escribe solo el monto; se sumará al saldo."
+                    }
+                )
+
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Saldo actual",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = money(account.balance),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = "Saldo resultante",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            val resultColor = if (projectedBalance != null && projectedBalance < 0L) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                            Text(
+                                text = projectedBalance?.let { money(it) } ?: "—",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = resultColor
+                            )
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = titleText,
+                    onValueChange = {
+                        titleText = it
+                        banner = null
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("Título") },
+                    placeholder = { Text(fallbackTitle) },
+                    singleLine = true,
+                    supportingText = { Text("Si lo dejas vacío se usará «$fallbackTitle».") },
+                    shape = RoundedCornerShape(14.dp)
+                )
+
+                DateField(
+                    label = "Fecha del movimiento",
+                    date = date,
+                    error = dateError,
+                    onClick = {
+                        openDatePicker(context, date, min = account.date) { picked ->
+                            date = picked
+                            dateError = null
+                            banner = null
+                        }
+                    }
+                )
+            }
+
+            if (account.kind == Kind.PROJECT) {
+                FormCard(
+                    title = "Sección del proyecto",
+                    subtitle = "Elige una sección existente o escribe una nueva."
+                ) {
+                    if (account.sections.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            account.sections.forEach { name ->
+                                ChoiceButton(
+                                    label = name,
+                                    selected = sectionText.trim() == name.trim(),
+                                    onClick = {
+                                        sectionText = name
+                                        banner = null
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = sectionText,
+                        onValueChange = {
+                            sectionText = it
+                            banner = null
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("Sección (opcional)") },
+                        placeholder = { Text("Ej. Local, Equipo") },
+                        singleLine = true,
+                        supportingText = {
+                            val clean = sectionText.trim()
+                            when {
+                                clean.isEmpty() -> Text("El movimiento quedará sin sección.")
+                                account.sections.contains(clean) ->
+                                    Text("Se guardará en esta sección del proyecto.")
+                                else -> Text("Se agregará «$clean» a las secciones del proyecto.")
+                            }
+                        },
+                        shape = RoundedCornerShape(14.dp)
+                    )
+                }
+            }
+
+            if (original != null) {
+                OutlinedButton(
+                    onClick = { showDeleteDialog = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    ),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    contentPadding = PaddingValues(vertical = 14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Eliminar movimiento", fontWeight = FontWeight.SemiBold)
+                }
+            }
+
+            Spacer(Modifier.height(2.dp))
+        }
+    }
+
+    if (showDeleteDialog && original != null) {
+        val target = original
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("¿Eliminar movimiento?") },
+            text = {
+                Text(
+                    "Se eliminará «${target.title}» por ${money(abs(target.amount))}. " +
+                        "Esta acción no se puede deshacer."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteDialog = false
+                        deleteOriginal()
+                    },
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.error
+                    )
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun FormTopBar(
+    title: String,
+    onCancel: () -> Unit,
+    onSave: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 3.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                TextButton(
+                    onClick = onCancel,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                ) {
+                    Text("Cancelar", fontWeight = FontWeight.Medium)
+                }
+                Text(
+                    text = title,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Button(
+                    onClick = onSave,
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    Text("Guardar", fontWeight = FontWeight.SemiBold)
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        }
+    }
+}
+
+@Composable
+private fun FormCard(
+    title: String,
+    subtitle: String? = null,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+private fun IntroBanner(icon: ImageVector, text: String) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                modifier = Modifier.size(40.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ErrorBanner(message: String, modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.errorContainer
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.ErrorOutline,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.size(22.dp)
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun MoneyField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    error: String?,
+    hint: String
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(label) },
+        placeholder = { Text("0.00") },
+        prefix = { Text("\$") },
+        singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+        isError = error != null,
+        supportingText = {
+            if (error != null) {
+                Text(error)
+            } else {
+                Text(hint)
+            }
+        },
+        shape = RoundedCornerShape(14.dp)
+    )
+}
+
+@Composable
+private fun DateField(
+    label: String,
+    date: LocalDate,
+    error: String?,
+    onClick: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            border = BorderStroke(
+                1.dp,
+                if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline
+            ),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = MaterialTheme.colorScheme.onSurface
+            )
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.DateRange,
+                    contentDescription = null,
+                    tint = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = date.display(),
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "Cambiar",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+        if (error != null) {
+            Text(
+                text = error,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 16.dp, top = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChoiceButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (selected) {
+        Button(
+            onClick = onClick,
+            modifier = modifier,
+            shape = RoundedCornerShape(50),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    } else {
+        OutlinedButton(
+            onClick = onClick,
+            modifier = modifier,
+            shape = RoundedCornerShape(50),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+        ) {
+            Text(
+                text = label,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+private fun openDatePicker(
+    context: Context,
+    initial: LocalDate,
+    min: LocalDate? = null,
+    onPick: (LocalDate) -> Unit
+) {
+    val start = if (min != null && initial.isBefore(min)) min else initial
+    DatePickerDialog(
+        context,
+        { _, year, month, dayOfMonth ->
+            onPick(LocalDate.of(year, month + 1, dayOfMonth))
+        },
+        start.year,
+        start.monthValue - 1,
+        start.dayOfMonth
+    ).apply {
+        if (min != null) {
+            datePicker.minDate = min.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+    }.show()
+}
+
+private fun plainAmount(cents: Long): String =
+    if (cents <= 0L) "" else BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString()
+
+private fun defaultMovementTitle(account: Account, negative: Boolean): String = when (account.kind) {
+    Kind.DEBT -> if (negative) {
+        if (account.owedToMe) "Cobro" else "Abono"
+    } else {
+        if (account.owedToMe) "Préstamo" else "Cargo"
+    }
+    Kind.SAVING -> if (negative) "Retiro" else "Depósito"
+    Kind.PROJECT -> if (negative) "Retiro" else "Aporte"
+}

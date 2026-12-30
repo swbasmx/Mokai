@@ -1,0 +1,11 @@
+.env*
+.gradle/
+.kotlin/
+.idea/
+build/
+*.apk
+*.jks
+*.keystore
+*.p12
+local.properties
+graphify-out/

@@ -1,0 +1,44 @@
+name: Mokai APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Pruebas y APK firmado
+        env:
+          SIGNING_STORE: ${{ secrets.SIGNING_STORE }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          set -euo pipefail
+          trap 'rm -f "$RUNNER_TEMP/mokai.p12"' EXIT
+          echo "$SIGNING_STORE" | base64 -d > "$RUNNER_TEMP/mokai.p12"
+          unset SIGNING_STORE
+          gradle --no-daemon testDebugUnitTest assembleRelease
+      - name: Verificar firma y arquitectura
+        run: |
+          set -euo pipefail
+          cp app/build/outputs/apk/release/app-release.apk Mokai.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Mokai.apk
+          unzip -Z1 Mokai.apk | awk '/^lib\// && !/^lib\/armeabi-v7a\// {exit 1}'
+          sha256sum Mokai.apk > Mokai.apk.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mokai-arm32
+          path: Mokai.apk*
+          if-no-files-found: error
