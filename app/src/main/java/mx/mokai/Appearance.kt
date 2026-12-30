@@ -29,23 +29,28 @@ import kotlin.math.*
 private const val CUSTOM = 12
 private const val YOU = 13
 private const val MIN_CONTRAST = 4.5f
-private val NAMES = listOf(
-    "Esmeralda", "Océano", "Medianoche", "Lavanda", "Bosque", "Terracota",
-    "Café", "Grafito", "Monocromo", "Rosa antiguo", "Turquesa", "Ámbar",
-    "Personalizado", "Material You"
+
+private fun paletteNames() = listOf(
+    t("Esmeralda", "Emerald"), t("Océano", "Ocean"), t("Medianoche", "Midnight"), t("Lavanda", "Lavender"),
+    t("Bosque", "Forest"), t("Terracota", "Terracotta"), t("Café", "Coffee"), t("Grafito", "Graphite"),
+    t("Monocromo", "Monochrome"), t("Rosa antiguo", "Dusty rose"), t("Turquesa", "Turquoise"), t("Ámbar", "Amber"),
+    t("Personalizado", "Custom"), t("Material You", "Material You")
 )
 private val PALETTES = listOf(
-    Color(0xFF00745D), Color(0xFF0B6E99), Color(0xFF283593), Color(0xFF7E57C2),
-    Color(0xFF2E7D32), Color(0xFFB5562A), Color(0xFF6D4C41), Color(0xFF455A64),
-    Color(0xFF212121), Color(0xFFB76E79), Color(0xFF00838F), Color(0xFFB26A00)
+    Color(0xFF00846A), Color(0xFF007FB0), Color(0xFF3D4FE0), Color(0xFF8E4BD6),
+    Color(0xFF1E8E3E), Color(0xFFC7531F), Color(0xFF795548), Color(0xFF3D5A66),
+    Color(0xFF212121), Color(0xFFC25A72), Color(0xFF009AA8), Color(0xFFC47400)
 )
-private val SIZES = listOf("Pequeña", "Normal", "Grande")
-private val SHAPES = listOf("Redondeada", "Circular", "Rectangular")
+private fun sizeNames() = listOf(t("Pequeña", "Small"), t("Normal", "Normal"), t("Grande", "Large"))
+private fun shapeNames() = listOf(t("Redondeada", "Rounded"), t("Circular", "Circular"), t("Rectangular", "Rectangular"))
+private fun intensityNames() = listOf(
+    t("Suave", "Soft"), t("Equilibrado", "Balanced"), t("Vibrante", "Vibrant"), t("Sólido", "Solid")
+)
 
-private fun contrast(a: Color, b: Color): Float =
+internal fun contrast(a: Color, b: Color): Float =
     (max(a.luminance(), b.luminance()) + .05f) / (min(a.luminance(), b.luminance()) + .05f)
 
-private fun readable(color: Color, against: Color, min: Float = MIN_CONTRAST): Color {
+internal fun readable(color: Color, against: Color, min: Float = MIN_CONTRAST): Color {
     if (contrast(color, against) >= min) return color
     val target = if (contrast(Color.Black, against) > contrast(Color.White, against)) Color.Black else Color.White
     var low = 0f; var high = 1f
@@ -56,20 +61,24 @@ private fun readable(color: Color, against: Color, min: Float = MIN_CONTRAST): C
     return lerp(color, target, high)
 }
 
-private fun tinted(base: ColorScheme, seed: Color, dark: Boolean, amoled: Boolean): ColorScheme {
+private fun tinted(base: ColorScheme, seed: Color, dark: Boolean, amoled: Boolean, intensity: Int): ColorScheme {
     val pure = dark && amoled
     val ink = if (dark) Color.White else Color(0xFF070909)
     val onPrimary = if (dark) Color.Black else Color.White
     val primary = readable(seed.copy(alpha = 1f), onPrimary)
     val paper = if (dark) Color(0xFF111413) else Color(0xFFFBFDFA)
-    val bg = if (pure) Color.Black else lerp(paper, primary, .035f)
-    val container = if (pure) lerp(Color.Black, primary, .2f) else lerp(bg, primary, if (dark) .2f else .16f)
-    val variant = if (pure) lerp(Color.Black, primary, .14f) else lerp(bg, primary, .12f)
-    fun level(value: Float) = if (pure) Color.Black else lerp(bg, primary, value)
+    val k = when (intensity.coerceIn(0, 3)) { 0 -> 0.45f; 1 -> 1f; 2 -> 1.6f; else -> 2.2f }
+    val bg = if (pure) Color.Black else lerp(paper, primary, (.055f * k).coerceAtMost(1f))
+    val container = if (pure) lerp(Color.Black, primary, (.22f * k).coerceAtMost(1f))
+        else lerp(bg, primary, ((if (dark) .28f else .24f) * k).coerceAtMost(1f))
+    val variant = if (pure) lerp(Color.Black, primary, (.16f * k).coerceAtMost(1f))
+        else lerp(bg, primary, (.14f * k).coerceAtMost(1f))
+    val onContainer = readable(ink, container)
+    fun level(value: Float) = if (pure) Color.Black else lerp(bg, primary, (value * k).coerceAtMost(1f))
     return base.copy(
-        primary = primary, onPrimary = onPrimary, primaryContainer = container, onPrimaryContainer = ink,
-        secondary = primary, onSecondary = onPrimary, secondaryContainer = container, onSecondaryContainer = ink,
-        tertiary = primary, onTertiary = onPrimary, tertiaryContainer = container, onTertiaryContainer = ink,
+        primary = primary, onPrimary = onPrimary, primaryContainer = container, onPrimaryContainer = onContainer,
+        secondary = primary, onSecondary = onPrimary, secondaryContainer = container, onSecondaryContainer = onContainer,
+        tertiary = primary, onTertiary = onPrimary, tertiaryContainer = container, onTertiaryContainer = onContainer,
         background = bg, onBackground = ink, surface = bg, onSurface = ink, surfaceDim = bg,
         onSurfaceVariant = readable(base.onSurfaceVariant, bg), surfaceTint = primary, surfaceVariant = variant,
         surfaceContainerLowest = level(.02f), surfaceContainerLow = level(.05f), surfaceContainer = level(.08f),
@@ -91,7 +100,7 @@ fun mokaiColors(book: Book, dark: Boolean, accent: Color?): ColorScheme {
         palette == YOU -> if (dynamic) base.primary else PALETTES[0]
         else -> PALETTES[palette]
     }
-    return tinted(base, seed, dark, book.amoled)
+    return tinted(base, seed, dark, book.amoled, book.intensity)
 }
 
 @Composable
@@ -106,9 +115,9 @@ fun AppearanceSettings(book: Book, change: (Book) -> Unit) {
         Icon(Icons.Rounded.Palette, null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text("Color y portada", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+            Text(t("Color y portada", "Color & cover"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
-            Text("${NAMES[index]} · ${SIZES[book.coverSize.coerceIn(0, 2)]} · ${SHAPES[book.coverShape.coerceIn(0, 2)]}",
+            Text("${paletteNames()[index]} · ${intensityNames()[book.intensity.coerceIn(0, 3)]} · ${sizeNames()[book.coverSize.coerceIn(0, 2)]} · ${shapeNames()[book.coverShape.coerceIn(0, 2)]}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -124,17 +133,19 @@ private fun AppearanceSheet(book: Book, dark: Boolean, canYou: Boolean, change: 
     val dynamic = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else null
-    val previews = remember(dark, book.amoled, book.customColor, dynamic?.primary) {
+    val intensity = book.intensity.coerceIn(0, 3)
+    val previews = remember(dark, book.amoled, book.customColor, dynamic?.primary, intensity) {
         val base = if (dark) darkColorScheme() else lightColorScheme()
-        val you = dynamic?.let { tinted(it, it.primary, dark, book.amoled) }
-        List(NAMES.size) { i ->
+        val you = dynamic?.let { tinted(it, it.primary, dark, book.amoled, intensity) }
+        List(14) { i ->
             when {
-                i == YOU -> you ?: tinted(base, PALETTES[0], dark, book.amoled)
-                i == CUSTOM -> tinted(base, Color(book.customColor), dark, book.amoled)
-                else -> tinted(base, PALETTES[i], dark, book.amoled)
+                i == YOU -> you ?: tinted(base, PALETTES[0], dark, book.amoled, intensity)
+                i == CUSTOM -> tinted(base, Color(book.customColor), dark, book.amoled, intensity)
+                else -> tinted(base, PALETTES[i], dark, book.amoled, intensity)
             }
         }
     }
+    val names = paletteNames()
     val stored = book.palette.coerceIn(0, YOU)
     val index = if (stored == YOU && !canYou) 0 else stored
     val defaults = remember { Book() }
@@ -143,30 +154,36 @@ private fun AppearanceSheet(book: Book, dark: Boolean, canYou: Boolean, change: 
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
             .padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Apariencia", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(t("Apariencia", "Appearance"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 TextButton(onClick = {
                     change(book.copy(palette = defaults.palette, customColor = defaults.customColor,
-                        amoled = defaults.amoled, coverSize = defaults.coverSize, coverShape = defaults.coverShape))
-                }) { Text("Restablecer") }
+                        amoled = defaults.amoled, intensity = defaults.intensity,
+                        coverSize = defaults.coverSize, coverShape = defaults.coverShape))
+                }) { Text(t("Restablecer", "Reset")) }
             }
             ThemePreview(previews[index])
-            SectionLabel("Paleta de color")
+            SectionLabel(t("Paleta de color", "Color palette"))
             (0..(if (canYou) YOU else CUSTOM)).toList().chunked(2).forEach { pair ->
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     pair.forEach { i ->
-                        PaletteTile(NAMES[i], previews[i], index == i, Modifier.weight(1f)) { change(book.copy(palette = i)) }
+                        PaletteTile(names[i], previews[i], index == i, Modifier.weight(1f)) { change(book.copy(palette = i)) }
                     }
                     if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
                 Spacer(Modifier.height(6.dp))
             }
-            if (index == CUSTOM) RgbPicker(book, change)
-            ToggleRow("Negro puro", "Usa fondo negro puro en el modo oscuro.", book.amoled) { change(book.copy(amoled = it)) }
+            if (index == CUSTOM) RgbPicker(t("Personalizado", "Custom"), book.customColor) {
+                change(book.copy(customColor = it))
+            }
+            SectionLabel(t("Intensidad", "Intensity"))
+            ChoiceRow(intensityNames(), intensity) { change(book.copy(intensity = it)) }
+            ToggleRow(t("Negro puro", "Pure black"), t("Usa fondo negro puro en el modo oscuro.", "Use a pure black background in dark mode."),
+                book.amoled) { change(book.copy(amoled = it)) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            SectionLabel("Tamaño y forma de portada")
-            ChoiceRow(SIZES, book.coverSize.coerceIn(0, 2)) { change(book.copy(coverSize = it)) }
+            SectionLabel(t("Tamaño y forma de portada", "Cover size & shape"))
+            ChoiceRow(sizeNames(), book.coverSize.coerceIn(0, 2)) { change(book.copy(coverSize = it)) }
             Spacer(Modifier.height(6.dp))
-            ChoiceRow(SHAPES, book.coverShape.coerceIn(0, 2)) { change(book.copy(coverShape = it)) }
+            ChoiceRow(shapeNames(), book.coverShape.coerceIn(0, 2)) { change(book.copy(coverShape = it)) }
         }
     }
 }
@@ -182,8 +199,8 @@ private fun ThemePreview(scheme: ColorScheme) {
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("Vista previa", style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
-                Text("Así se verá Mokai", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                Text(t("Vista previa", "Preview"), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                Text(t("Así se verá Mokai", "How Mokai will look"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
                     color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(Modifier.size(30.dp).clip(CircleShape).background(scheme.primaryContainer), contentAlignment = Alignment.Center) {
@@ -191,7 +208,7 @@ private fun ThemePreview(scheme: ColorScheme) {
             }
             Spacer(Modifier.width(8.dp))
             Box(Modifier.clip(RoundedCornerShape(50)).background(scheme.primary).padding(horizontal = 10.dp, vertical = 7.dp)) {
-                Text("Botón", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onPrimary)
+                Text(t("Botón", "Button"), style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, color = scheme.onPrimary)
             }
         }
     }
@@ -228,18 +245,19 @@ private fun PaletteTile(label: String, scheme: ColorScheme, selected: Boolean, m
 }
 
 @Composable
-private fun RgbPicker(book: Book, change: (Book) -> Unit) {
-    val opaque = book.customColor or (0xFF shl 24)
+internal fun RgbPicker(title: String, argb: Int, onChange: (Int) -> Unit) {
+    val opaque = argb or (0xFF shl 24)
+    val alpha = opaque and (0xFF shl 24)
     val r = (opaque shr 16) and 0xFF
     val g = (opaque shr 8) and 0xFF
     val b = opaque and 0xFF
     val update: (Int, Int, Int) -> Unit = { nr, ng, nb ->
-        change(book.copy(customColor = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb))
+        onChange(alpha or (nr shl 16) or (ng shl 8) or nb)
     }
     Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(20.dp).clip(CircleShape).background(Color(opaque)).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
         Spacer(Modifier.width(8.dp))
-        Text("Personalizado · ${String.format(Locale.ROOT, "#%06X", opaque and 0xFFFFFF)}", style = MaterialTheme.typography.labelMedium)
+        Text("$title · ${String.format(Locale.ROOT, "#%06X", opaque and 0xFFFFFF)}", style = MaterialTheme.typography.labelMedium)
     }
     ChannelRow("R", r) { update(it, g, b) }
     ChannelRow("G", g) { update(r, it, b) }

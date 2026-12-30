@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -49,9 +48,15 @@ fun Quick(
     val today = remember(account.date) { LocalDate.now().coerceAtLeast(account.date) }
     val yesterday = today.minusDays(1)
     val askSection = account.kind == Kind.PROJECT && section.isBlank()
+    val digits = currencyDigits(account.currency)
+    val hidden = LocalBook.current.hidden
 
     var amountText by remember(account.id, negative, section, repeatEntry?.id) {
-        mutableStateOf(repeatEntry?.let { plainCents(abs(it.amount)) } ?: "")
+        mutableStateOf(
+            repeatEntry?.takeIf { abs(it.amount) > 0L }
+                ?.let { plainMoney(abs(it.amount), account.currency) }
+                ?: ""
+        )
     }
     var date by remember(account.id, negative, section, repeatEntry?.id) {
         mutableStateOf(today)
@@ -84,14 +89,20 @@ fun Quick(
     fun submit() {
         if (sent) return
         val raw = amountText.trim()
-        val cents = parseMoney(raw)
+        val cents = parseMoney(raw, account.currency)
         val amountError = when {
-            raw.isEmpty() -> "Ingresa el importe del movimiento."
-            cents == null || cents <= 0L -> "Ingresa un importe válido mayor a 0 (máx. 2 decimales)."
+            raw.isEmpty() -> t("Ingresa el importe del movimiento.", "Enter the transaction amount.")
+            cents == null || cents <= 0L -> t(
+                "Ingresa un importe válido mayor a 0 (máx. $digits decimales).",
+                "Enter a valid amount greater than 0 (max $digits decimals)."
+            )
             else -> null
         }
         val dateError = if (date.isBefore(account.date)) {
-            "La fecha no puede ser anterior al inicio de la cuenta (${account.date.display()})."
+            t(
+                "La fecha no puede ser anterior al inicio de la cuenta (${account.date.display()}).",
+                "The date cannot be before the account start date (${account.date.display()})."
+            )
         } else {
             null
         }
@@ -109,7 +120,7 @@ fun Quick(
         )
         val entries = account.entries + entry
         if (account.copy(entries = entries).balance < 0L) {
-            error = "El movimiento dejaría la cuenta con saldo negativo."
+            error = t("El movimiento dejaría la cuenta con saldo negativo.", "This transaction would leave the account with a negative balance.")
             return
         }
         val sections = if (
@@ -127,7 +138,8 @@ fun Quick(
 
     fun openFull() {
         if (sent) return
-        val amount = parseMoney(amountText.trim())?.let { if (negative) -it else it } ?: 0L
+        val amount = parseMoney(amountText.trim(), account.currency)?.let { if (negative) -it else it } ?: 0L
+        sent = true
         more(
             Entry(
                 amount = amount,
@@ -163,13 +175,13 @@ fun Quick(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "${account.name} · ${money(account.balance, LocalBook.current.hidden)}",
+                        text = "${account.name} · ${money(account.balance, hidden, account.currency)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 IconButton(onClick = cancel) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cerrar")
+                    Icon(Icons.Rounded.Close, contentDescription = t("Cerrar", "Close"))
                 }
             }
 
@@ -188,13 +200,13 @@ fun Quick(
                 ),
                 placeholder = {
                     Text(
-                        text = "0.00",
+                        text = if (digits > 0) "0." + "0".repeat(digits) else "0",
                         modifier = Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.displaySmall,
                         textAlign = TextAlign.End
                     )
                 },
-                prefix = { Text("$", style = MaterialTheme.typography.headlineMedium) },
+                prefix = { Text(account.currency, style = MaterialTheme.typography.headlineMedium) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 shape = RoundedCornerShape(16.dp)
@@ -202,7 +214,7 @@ fun Quick(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Fecha · ${date.display()}",
+                    text = t("Fecha · ${date.display()}", "Date · ${date.display()}"),
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -215,13 +227,13 @@ fun Quick(
                     FilterChip(
                         selected = date == today,
                         onClick = { date = today; error = null },
-                        label = { Text("Hoy") }
+                        label = { Text(t("Hoy", "Today")) }
                     )
                     FilterChip(
                         selected = date == yesterday,
                         enabled = !yesterday.isBefore(account.date),
                         onClick = { date = yesterday; error = null },
-                        label = { Text("Ayer") }
+                        label = { Text(t("Ayer", "Yesterday")) }
                     )
                     AssistChip(
                         onClick = {
@@ -236,7 +248,7 @@ fun Quick(
                                     account.date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             }.show()
                         },
-                        label = { Text("Calendario") },
+                        label = { Text(t("Calendario", "Calendar")) },
                         leadingIcon = { Icon(Icons.Rounded.CalendarMonth, contentDescription = null) }
                     )
                 }
@@ -245,7 +257,7 @@ fun Quick(
             if (askSection) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Sección del proyecto",
+                        text = t("Sección del proyecto", "Project section"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -269,8 +281,8 @@ fun Quick(
                         value = sectionText,
                         onValueChange = { sectionText = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Sección (opcional)") },
-                        placeholder = { Text("Ej. Local, Equipo") },
+                        label = { Text(t("Sección (opcional)", "Section (optional)")) },
+                        placeholder = { Text(t("Ej. Local, Equipo", "e.g. Premises, Equipment")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -296,7 +308,7 @@ fun Quick(
                         .height(48.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Más detalles")
+                    Text(t("Más detalles", "More details"))
                 }
                 Button(
                     onClick = ::submit,
@@ -305,12 +317,9 @@ fun Quick(
                         .height(48.dp),
                     shape = RoundedCornerShape(14.dp)
                 ) {
-                    Text("Guardar")
+                    Text(t("Guardar", "Save"))
                 }
             }
         }
     }
 }
-
-private fun plainCents(cents: Long): String =
-    if (cents <= 0L) "" else BigDecimal.valueOf(cents, 2).toPlainString()

@@ -18,6 +18,7 @@ import kotlin.math.roundToInt
 @Composable
 fun SavingsPanel(account: Account, hidden: Boolean) {
     val today = LocalDate.now()
+    fun formatted(value:Long) = money(value, hidden, account.currency)
     val goal = account.goal
     val saved = account.balance
     val hasGoal = goal > 0L
@@ -36,8 +37,8 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
             val pct = if (done) 100 else (raw * 100).toInt().coerceIn(0, 99)
             val anim by animateFloatAsState(targetValue = raw.toFloat(), label = "goal")
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("Meta ${money(goal, hidden)}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (done) "Meta cumplida" else "$pct%", style = MaterialTheme.typography.labelMedium,
+                Text(t("Meta ","Goal ") + formatted(goal), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (done) t("Meta cumplida", "Goal reached") else "$pct%", style = MaterialTheme.typography.labelMedium,
                     color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = if (done) FontWeight.SemiBold else FontWeight.Normal)
             }
@@ -46,17 +47,17 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
             )
             if (!done) {
-                Text("Faltan ${money(remaining, hidden)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("Faltan ","Remaining: ") + formatted(remaining), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             account.target?.let { t ->
                 val days = ChronoUnit.DAYS.between(today, t)
                 val note = when {
-                    done -> "Objetivo: ${t.display()}"
-                    days == 0L -> "La meta vence hoy"
-                    days < 0 -> "Fecha objetivo superada · ${t.display()}"
+                    done -> t("Objetivo: ","Goal: ") + t.display()
+                    days == 0L -> t("La meta vence hoy","Target date is today")
+                    days < 0 -> t("Fecha objetivo superada · ","Target date passed · ") + t.display()
                     else -> {
                         val daily = (remaining + days - 1) / days // redondeo arriba en centavos
-                        "Objetivo ${t.display()} · ${money(daily, hidden)}/día"
+                        "${t.display()} · ${formatted(daily)}" + t("/día", "/day")
                     }
                 }
                 Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -67,10 +68,10 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
             Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { showMonth = !showMonth }.padding(vertical = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Este mes", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            val netLabel = (if (monthNet > 0) "+" else "") + money(monthNet, hidden)
+            Text(t("Este mes", "This month"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val netLabel = (if (monthNet > 0) "+" else "") + formatted(monthNet)
             Text(
-                if (monthEntries.isEmpty()) "Sin movimientos" else "$netLabel ${if (showMonth) "▲" else "▼"}",
+                if (monthEntries.isEmpty()) t("Sin movimientos", "No transactions") else "$netLabel ${if (showMonth) "▲" else "▼"}",
                 style = MaterialTheme.typography.labelMedium,
                 color = when {
                     monthEntries.isEmpty() -> MaterialTheme.colorScheme.onSurfaceVariant
@@ -82,13 +83,13 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
         }
         if (showMonth && monthEntries.isNotEmpty()) {
             val deposits = monthEntries.filter { it.amount > 0 }.sumOf { it.amount }
-            listOf("Depósitos" to deposits, "Retiros" to deposits - monthNet).forEach { (label, value) ->
+            listOf(t("Depósitos", "Deposits") to deposits, t("Retiros", "Withdrawals") to deposits - monthNet).forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth().padding(start = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(label,
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f))
                     Spacer(Modifier.width(8.dp))
-                    Text(money(value, hidden), style = MaterialTheme.typography.bodySmall,
+                    Text(formatted(value), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurface,
                         fontWeight = FontWeight.Medium)
                 }

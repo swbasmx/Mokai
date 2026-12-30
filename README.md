@@ -1,45 +1,46 @@
+<p align="center">
+  <img src="design/flow.svg" alt="Mokai" width="120">
+</p>
+
 # Mokai
 
-Aplicación Android nativa, offline y enfocada en el control de finanzas personales en México.
+[English](README.en.md) · [GPL-3.0](LICENSE) · [Cambios](CHANGELOG.md)
 
-## Descripción
+App Android nativa para llevar finanzas personales de forma local, clara y privada.
 
-Mokai permite gestionar información financiera de forma local en el dispositivo, con una interfaz moderna basada en Kotlin, Jetpack Compose y Material 3.
+## Qué ofrece
 
-## Funcionalidades
+- **Cuentas locales** para organizar deudas, inversión y ahorro.
+- **Una moneda por cuenta**, sin conversión automática.
+- **Movimientos y metas** con historial, filtros y resumen.
+- **Papelera** con purga al abrir después de 30 días.
+- **Exportación** a PDF y CSV.
+- **Bloqueo optativo** para proteger el acceso.
+- **Copias de seguridad** en archivos `.mokai`, con contraseña opcional.
+- Sin anuncios, sin cuentas en la nube y sin Google Play.
 
-- **Inicio:** visualización en lista o cuadrícula.
-- **Ajustes:** configuración general de la app.
-- **Deudas:** registro de montos que debo y que me deben, con opción de interés fijo.
-- **Inversión:** organización por secciones y control de gastos por fecha (por ejemplo, cerdos).
-- **Ahorro:** metas de ahorro con fotografía.
-- **Cuentas independientes:** manejo separado de cuentas dentro de la misma app.
+## Descarga
 
-## Requisitos
+Versión **1.0.0**. Requiere **Android 8+**.
 
-- Android 8+ (ARM 32-bit)
-- Moneda de trabajo: MXN
-- Gradle 8.9
-- JDK 17
-- Android SDK 35
+- [Mokai-armeabi-v7a.apk](https://github.com/swbasmx/Mokai/releases/latest/download/Mokai-armeabi-v7a.apk)
 
-## Compilación y pruebas
+Usa este APK en Android de 32 bits. Para actualizar, crea una copia en Ajustes e instala el APK sobre la versión anterior, sin desinstalar. La suma SHA-256 está en [GitHub Releases](https://github.com/swbasmx/Mokai/releases/latest).
+
+## Compilación
+
+- Kotlin + Jetpack Compose
+- JDK 17 · Android SDK 35 · Gradle 8.9
 
 ```bash
-gradle testDebugUnitTest assembleDebug
+gradle testDebugUnitTest assembleDebug -Pabi=armeabi-v7a
 ```
 
-## Distribución
+## Privacidad
 
-GitHub Actions publica **Mokai.apk** firmado y su suma SHA-256 en [Releases](https://github.com/swbasmx/Mokai/releases/latest) después de verificar cada compilación de `main`.
+Mokai guarda los datos en el dispositivo. La app no cifra la base local por su cuenta, no usa anuncios ni cuentas remotas. Los enlaces externos se abren en el navegador. Más detalles en [PRIVACY.md](PRIVACY.md).
 
-## Nota importante
+## Idiomas
 
-Instala la actualización sobre la versión anterior. En **Ajustes → Copias de seguridad** puedes guardar un archivo `.mokai` con movimientos, ajustes y portadas. Contiene datos sin cifrar: guárdalo en una ubicación privada fuera de la app. Al restaurar, comprueba el resumen antes de confirmar. La copia preventiva local permite volver al estado anterior y se reemplaza con cada restauración.
-
-## Novedades en 0.2.0
-
-- Temas, color personalizado, modo AMOLED y portadas ajustables.
-- Inicio compacto con filtros a todo el ancho, búsqueda desplegable y orden persistente.
-- Registro rápido, formulario completo, repetición de movimientos y opción de deshacer.
-- Gastos con el nombre de la sección, metas con fecha y resumen mensual, y liquidación de deudas.
+- Español: [README.md](README.md)
+- English: [README.en.md](README.en.md)

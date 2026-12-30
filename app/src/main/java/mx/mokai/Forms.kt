@@ -33,7 +33,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
@@ -49,11 +48,13 @@ fun AccountForm(
     val context = LocalContext.current
     val creating = original == null
     val stateKey = original?.id
+    val initialCurrency = original?.currency ?: LocalBook.current.defaultCurrency
 
     // Account no es serializable: se conserva solo para identidad y portada.
     var draft by remember(kind, stateKey) {
         mutableStateOf(original?.copy() ?: Account(kind = kind, name = "", date = LocalDate.now()))
     }
+    var currency by rememberSaveable(kind, stateKey) { mutableStateOf(initialCurrency) }
     var nameText by rememberSaveable(kind, stateKey) { mutableStateOf(original?.name ?: "") }
     var noteText by rememberSaveable(kind, stateKey) { mutableStateOf(original?.note ?: "") }
     var date by rememberSaveable(kind, stateKey) { mutableStateOf(original?.date ?: LocalDate.now()) }
@@ -66,14 +67,18 @@ fun AccountForm(
     var interestError by rememberSaveable(kind, stateKey) { mutableStateOf<String?>(null) }
     var prepaidText by rememberSaveable(kind, stateKey) { mutableStateOf("") }
     var prepaidError by rememberSaveable(kind, stateKey) { mutableStateOf<String?>(null) }
-    var goalText by rememberSaveable(kind, stateKey) { mutableStateOf(plainAmount(original?.goal ?: 0L)) }
+    var goalText by rememberSaveable(kind, stateKey) {
+        mutableStateOf(original?.goal?.takeIf { it > 0L }?.let { plainMoney(it, initialCurrency) } ?: "")
+    }
     var goalError by rememberSaveable(kind, stateKey) { mutableStateOf<String?>(null) }
     var target by rememberSaveable(kind, stateKey) { mutableStateOf(original?.target) }
     var targetError by rememberSaveable(kind, stateKey) { mutableStateOf<String?>(null) }
     var projectSection by rememberSaveable(kind, stateKey) { mutableStateOf("") }
     var attemptedSubmit by rememberSaveable(kind, stateKey) { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
 
     fun submit() {
+        if (submitted) return
         val cleanName = nameText.trim()
         var nameErr: String? = null
         var initialErr: String? = null
@@ -84,20 +89,24 @@ fun AccountForm(
 
         if (cleanName.isEmpty()) {
             nameErr = when (kind) {
-                Kind.DEBT -> "Ingresa el nombre de la persona o tienda."
-                Kind.SAVING -> "Ingresa el nombre del ahorro."
-                Kind.PROJECT -> "Ingresa el nombre de la inversión."
+                Kind.DEBT -> t("Ingresa el nombre de la persona o tienda.", "Enter the person or store name.")
+                Kind.SAVING -> t("Ingresa el nombre del ahorro.", "Enter the savings name.")
+                Kind.PROJECT -> t("Ingresa el nombre de la inversión.", "Enter the investment name.")
             }
         }
 
+        val parserDigits = currencyDigits(currency)
         val parsedGoal: Long = if (kind == Kind.SAVING) {
             val rawGoal = goalText.trim()
             if (rawGoal.isEmpty()) {
                 0L
             } else {
-                val value = parseMoney(rawGoal)
+                val value = parseMoney(rawGoal, currency)
                 if (value == null) {
-                    goalErr = "Ingresa una meta válida (máx. 2 decimales)."
+                    goalErr = t(
+                        "Ingresa una meta válida (máx. $parserDigits decimales).",
+                        "Enter a valid goal (max $parserDigits decimals)."
+                    )
                     0L
                 } else {
                     value
@@ -110,7 +119,10 @@ fun AccountForm(
         val savingTarget: LocalDate? = if (kind == Kind.SAVING && parsedGoal > 0L) {
             val picked = target
             if (picked != null && picked.isBefore(date)) {
-                targetErr = "La fecha objetivo no puede ser anterior al inicio de la cuenta (${date.display()})."
+                targetErr = t(
+                    "La fecha objetivo no puede ser anterior al inicio de la cuenta (${date.display()}).",
+                    "The target date cannot be before the account start date (${date.display()})."
+                )
                 null
             } else {
                 picked
@@ -129,31 +141,31 @@ fun AccountForm(
             when (kind) {
                 Kind.DEBT -> {
                     val rawInitial = initialText.trim()
-                    val parsedInitial = parseMoney(rawInitial)
+                    val parsedInitial = parseMoney(rawInitial, currency)
                     when {
-                        rawInitial.isEmpty() -> initialErr = "El monto inicial es obligatorio."
+                        rawInitial.isEmpty() -> initialErr = t("El monto inicial es obligatorio.", "The initial amount is required.")
                         parsedInitial == null || parsedInitial <= 0L ->
-                            initialErr = "Ingresa un monto inicial válido mayor a 0."
+                            initialErr = t("Ingresa un monto inicial válido mayor a 0.", "Enter a valid initial amount greater than 0.")
                         else -> debtInitial = parsedInitial
                     }
 
                     if (interestEnabled) {
-                        val parsedInterest = parseMoney(interestText.trim())
+                        val parsedInterest = parseMoney(interestText.trim(), currency)
                         if (parsedInterest == null || parsedInterest <= 0L) {
-                            interestErr = "Ingresa un interés fijo válido mayor a 0."
+                            interestErr = t("Ingresa un interés fijo válido mayor a 0.", "Enter a valid fixed interest greater than 0.")
                         } else {
                             debtInterest = parsedInterest
                         }
                     }
 
                     if (prepaidText.isNotBlank()) {
-                        val parsedPrepaid = parseMoney(prepaidText.trim())
+                        val parsedPrepaid = parseMoney(prepaidText.trim(), currency)
                         when {
                             parsedPrepaid == null || parsedPrepaid <= 0L ->
-                                prepaidErr = "Ingresa un abono previo válido mayor a 0."
+                                prepaidErr = t("Ingresa un abono previo válido mayor a 0.", "Enter a valid previous payment greater than 0.")
                             initialErr == null && interestErr == null &&
                                 parsedPrepaid > debtInitial + debtInterest ->
-                                prepaidErr = "El abono previo no puede exceder la deuda inicial."
+                                prepaidErr = t("El abono previo no puede exceder la deuda inicial.", "The previous payment cannot exceed the initial debt.")
                             else -> debtPrepaid = parsedPrepaid
                         }
                     }
@@ -161,9 +173,12 @@ fun AccountForm(
 
                 Kind.SAVING -> {
                     if (initialText.isNotBlank()) {
-                        val parsed = parseMoney(initialText.trim())
+                        val parsed = parseMoney(initialText.trim(), currency)
                         if (parsed == null) {
-                            initialErr = "Ingresa un saldo inicial válido (máx. 2 decimales)."
+                            initialErr = t(
+                                "Ingresa un saldo inicial válido (máx. $parserDigits decimales).",
+                                "Enter a valid initial balance (max $parserDigits decimals)."
+                            )
                         } else {
                             savingInitial = parsed
                         }
@@ -172,9 +187,12 @@ fun AccountForm(
 
                 Kind.PROJECT -> {
                     if (initialText.isNotBlank()) {
-                        val parsed = parseMoney(initialText.trim())
+                        val parsed = parseMoney(initialText.trim(), currency)
                         if (parsed == null) {
-                            initialErr = "Ingresa una inversión inicial válida (máx. 2 decimales)."
+                            initialErr = t(
+                                "Ingresa una inversión inicial válida (máx. $parserDigits decimales).",
+                                "Enter a valid initial investment (max $parserDigits decimals)."
+                            )
                         } else {
                             projectInitial = parsed
                         }
@@ -197,7 +215,8 @@ fun AccountForm(
             name = cleanName,
             note = noteText.trim(),
             date = date,
-            owedToMe = owedToMe
+            owedToMe = owedToMe,
+            currency = currency
         )
         val result = if (original != null) {
             // Al editar se conservan los movimientos y las secciones originales.
@@ -210,12 +229,18 @@ fun AccountForm(
             when (kind) {
                 Kind.DEBT -> {
                     val entries = buildList {
-                        add(Entry(amount = debtInitial, title = "Deuda inicial", date = date))
+                        add(Entry(amount = debtInitial, title = t("Deuda inicial", "Initial debt"), date = date))
                         if (interestEnabled && debtInterest > 0L) {
-                            add(Entry(amount = debtInterest, title = "Interés fijo (MXN)", date = date))
+                            add(
+                                Entry(
+                                    amount = debtInterest,
+                                    title = t("Interés fijo ($currency)", "Fixed interest ($currency)"),
+                                    date = date
+                                )
+                            )
                         }
                         if (debtPrepaid > 0L) {
-                            add(Entry(amount = -debtPrepaid, title = "Abono previo", date = date))
+                            add(Entry(amount = -debtPrepaid, title = t("Abono previo", "Previous payment"), date = date))
                         }
                     }
                     base.copy(
@@ -228,7 +253,7 @@ fun AccountForm(
 
                 Kind.SAVING -> {
                     val entries = if (savingInitial > 0L) {
-                        listOf(Entry(amount = savingInitial, title = "Saldo inicial", date = date))
+                        listOf(Entry(amount = savingInitial, title = t("Saldo inicial", "Initial balance"), date = date))
                     } else {
                         emptyList()
                     }
@@ -241,7 +266,7 @@ fun AccountForm(
                         listOf(
                             Entry(
                                 amount = projectInitial,
-                                title = "Inversión inicial",
+                                title = t("Inversión inicial", "Initial investment"),
                                 date = date,
                                 section = cleanSection
                             )
@@ -258,6 +283,7 @@ fun AccountForm(
                 }
             }
         }
+        submitted = true
         save(result)
     }
 
@@ -265,12 +291,12 @@ fun AccountForm(
         listOfNotNull(nameError, initialError, interestError, prepaidError, goalError, targetError).isNotEmpty()
 
     val formTitle = when {
-        original == null && kind == Kind.DEBT -> "Nueva deuda"
-        original != null && kind == Kind.DEBT -> "Editar deuda"
-        original == null && kind == Kind.SAVING -> "Nuevo ahorro"
-        original != null && kind == Kind.SAVING -> "Editar ahorro"
-        original == null -> "Nueva inversión"
-        else -> "Editar inversión"
+        original == null && kind == Kind.DEBT -> t("Nueva deuda", "New debt")
+        original != null && kind == Kind.DEBT -> t("Editar deuda", "Edit debt")
+        original == null && kind == Kind.SAVING -> t("Nuevo ahorro", "New savings")
+        original != null && kind == Kind.SAVING -> t("Editar ahorro", "Edit savings")
+        original == null -> t("Nueva inversión", "New investment")
+        else -> t("Editar inversión", "Edit investment")
     }
     val introIcon = when (kind) {
         Kind.DEBT -> Icons.Rounded.Payments
@@ -278,24 +304,33 @@ fun AccountForm(
         Kind.PROJECT -> Icons.Rounded.TrendingUp
     }
     val introText = when (kind) {
-        Kind.DEBT -> "Registra lo que debes o lo que te deben. Todos los importes se manejan en pesos mexicanos (MXN)."
-        Kind.SAVING -> "Define tu ahorro, su saldo inicial y la meta que quieres alcanzar."
-        Kind.PROJECT -> "Organiza tu inversión por secciones y lleva el control de sus gastos."
+        Kind.DEBT -> t(
+            "Registra lo que debes o lo que te deben. Todos los importes se manejan en la moneda de la cuenta.",
+            "Record what you owe or what you're owed. All amounts are handled in the account currency."
+        )
+        Kind.SAVING -> t(
+            "Define tu ahorro, su saldo inicial y la meta que quieres alcanzar.",
+            "Set up your savings, its initial balance and the goal you want to reach."
+        )
+        Kind.PROJECT -> t(
+            "Organiza tu inversión por secciones y lleva el control de sus gastos.",
+            "Organize your investment by sections and keep track of its expenses."
+        )
     }
     val nameLabel = when (kind) {
-        Kind.DEBT -> "Persona o tienda"
-        Kind.SAVING -> "Nombre del ahorro"
-        Kind.PROJECT -> "Nombre de la inversión"
+        Kind.DEBT -> t("Persona o tienda", "Person or store")
+        Kind.SAVING -> t("Nombre del ahorro", "Savings name")
+        Kind.PROJECT -> t("Nombre de la inversión", "Investment name")
     }
     val namePlaceholder = when (kind) {
-        Kind.DEBT -> if (owedToMe) "Ej. Luis, Abarrotes Central" else "Ej. Ana, Ferretería del Norte"
-        Kind.SAVING -> "Ej. Viaje a Oaxaca"
-        Kind.PROJECT -> "Ej. Local para café"
+        Kind.DEBT -> if (owedToMe) t("Ej. Luis, Abarrotes Central", "e.g. Luis, Central Grocery") else t("Ej. Ana, Ferretería del Norte", "e.g. Ana, North Hardware")
+        Kind.SAVING -> t("Ej. Viaje a Oaxaca", "e.g. Trip to Oaxaca")
+        Kind.PROJECT -> t("Ej. Local para café", "e.g. Coffee shop space")
     }
     val notePlaceholder = when (kind) {
-        Kind.DEBT -> "Ej. Acordado en persona, referencia o plazo"
-        Kind.SAVING -> "Ej. Para el enganche de la casa"
-        Kind.PROJECT -> "Ej. Sociedad con dos personas"
+        Kind.DEBT -> t("Ej. Acordado en persona, referencia o plazo", "e.g. Agreed in person, reference or due date")
+        Kind.SAVING -> t("Ej. Para el enganche de la casa", "e.g. For the house down payment")
+        Kind.PROJECT -> t("Ej. Sociedad con dos personas", "e.g. Partnership with two people")
     }
 
     Column(
@@ -308,7 +343,7 @@ fun AccountForm(
 
         if (hasVisibleErrors) {
             ErrorBanner(
-                message = "Revisa los campos marcados antes de guardar.",
+                message = t("Revisa los campos marcados antes de guardar.", "Check the highlighted fields before saving."),
                 modifier = Modifier
                     .padding(horizontal = 16.dp)
                     .padding(top = 12.dp)
@@ -326,11 +361,11 @@ fun AccountForm(
         ) {
             IntroBanner(icon = introIcon, text = introText)
 
-            FormCard(title = "Datos de la cuenta") {
+            FormCard(title = t("Datos de la cuenta", "Account details")) {
                 if (kind == Kind.DEBT) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Tipo de deuda",
+                            text = t("Tipo de deuda", "Debt type"),
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -339,20 +374,20 @@ fun AccountForm(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             ChoiceButton(
-                                label = "Debo",
+                                label = t("Debo", "I owe"),
                                 selected = !owedToMe,
                                 modifier = Modifier.weight(1f),
                                 onClick = { owedToMe = false }
                             )
                             ChoiceButton(
-                                label = "Me deben",
+                                label = t("Me deben", "Owed to me"),
                                 selected = owedToMe,
                                 modifier = Modifier.weight(1f),
                                 onClick = { owedToMe = true }
                             )
                         }
                         Text(
-                            text = if (owedToMe) "Te deben dinero a ti." else "Tú debes el dinero.",
+                            text = if (owedToMe) t("Te deben dinero a ti.", "They owe you money.") else t("Tú debes el dinero.", "You owe the money."),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -372,7 +407,7 @@ fun AccountForm(
                     isError = nameError != null,
                     supportingText = {
                         val error = nameError
-                        if (error != null) Text(error) else Text("Obligatorio.")
+                        if (error != null) Text(error) else Text(t("Obligatorio.", "Required."))
                     },
                     shape = RoundedCornerShape(14.dp)
                 )
@@ -381,7 +416,7 @@ fun AccountForm(
                     value = noteText,
                     onValueChange = { noteText = it },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Nota (opcional)") },
+                    label = { Text(t("Nota (opcional)", "Note (optional)")) },
                     placeholder = { Text(notePlaceholder) },
                     minLines = 2,
                     maxLines = 4,
@@ -389,7 +424,7 @@ fun AccountForm(
                 )
 
                 DateField(
-                    label = "Fecha de inicio",
+                    label = t("Fecha de inicio", "Start date"),
                     date = date,
                     error = null,
                     onClick = {
@@ -399,12 +434,44 @@ fun AccountForm(
                         }
                     }
                 )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = t("Moneda", "Currency"),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (creating) {
+                        CurrencyPicker(code = currency, change = { picked ->
+                            currency = picked
+                            initialError = null
+                            interestError = null
+                            prepaidError = null
+                            goalError = null
+                        })
+                    } else {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+                        ) {
+                            Text(
+                                text = currency,
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             if (creating && kind == Kind.DEBT) {
                 FormCard(
-                    title = "Deuda inicial",
-                    subtitle = "El monto inicial se guarda como un movimiento positivo."
+                    title = t("Deuda inicial", "Initial debt"),
+                    subtitle = t("El monto inicial se guarda como un movimiento positivo.", "The initial amount is saved as a positive transaction.")
                 ) {
                     MoneyField(
                         value = initialText,
@@ -413,9 +480,10 @@ fun AccountForm(
                             initialError = null
                             prepaidError = null
                         },
-                        label = "Monto inicial *",
+                        label = t("Monto inicial *", "Initial amount *"),
+                        currency = currency,
                         error = initialError,
-                        hint = "Monto original de la deuda, antes de abonos."
+                        hint = t("Monto original de la deuda, antes de abonos.", "Original debt amount, before payments.")
                     )
 
                     Row(
@@ -430,12 +498,12 @@ fun AccountForm(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Interés fijo (MXN)",
+                                text = t("Interés fijo ($currency)", "Fixed interest ($currency)"),
                                 style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Opcional. Se registra como un movimiento aparte.",
+                                text = t("Opcional. Se registra como un movimiento aparte.", "Optional. It is recorded as a separate transaction."),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -459,9 +527,10 @@ fun AccountForm(
                                 interestError = null
                                 prepaidError = null
                             },
-                            label = "Interés fijo (MXN)",
+                            label = t("Interés fijo ($currency)", "Fixed interest ($currency)"),
+                            currency = currency,
                             error = interestError,
-                            hint = "Se sumará a la deuda como cargo independiente."
+                            hint = t("Se sumará a la deuda como cargo independiente.", "It will be added to the debt as a separate charge.")
                         )
                     }
 
@@ -471,20 +540,21 @@ fun AccountForm(
                             prepaidText = it
                             prepaidError = null
                         },
-                        label = "Abono previo (opcional)",
+                        label = t("Abono previo (opcional)", "Previous payment (optional)"),
+                        currency = currency,
                         error = prepaidError,
-                        hint = "No puede superar el total de la deuda inicial."
+                        hint = t("No puede superar el total de la deuda inicial.", "It cannot exceed the total initial debt.")
                     )
                 }
             }
 
             if (kind == Kind.SAVING) {
                 FormCard(
-                    title = if (creating) "Ahorro inicial" else "Meta de ahorro",
+                    title = if (creating) t("Ahorro inicial", "Initial savings") else t("Meta de ahorro", "Savings goal"),
                     subtitle = if (creating) {
-                        "Define con cuánto empiezas y la meta que quieres alcanzar."
+                        t("Define con cuánto empiezas y la meta que quieres alcanzar.", "Set how much you start with and the goal you want to reach.")
                     } else {
-                        "Puedes ajustar tu meta cuando quieras."
+                        t("Puedes ajustar tu meta cuando quieras.", "You can adjust your goal whenever you like.")
                     }
                 ) {
                     if (creating) {
@@ -494,9 +564,10 @@ fun AccountForm(
                                 initialText = it
                                 initialError = null
                             },
-                            label = "Saldo inicial (opcional)",
+                            label = t("Saldo inicial (opcional)", "Initial balance (optional)"),
+                            currency = currency,
                             error = initialError,
-                            hint = "Si lo dejas vacío, el ahorro inicia en \$0.00."
+                            hint = t("Si lo dejas vacío, el ahorro inicia en cero.", "If left empty, the savings starts at zero.")
                         )
                     }
                     MoneyField(
@@ -506,21 +577,22 @@ fun AccountForm(
                             goalError = null
                             targetError = null
                         },
-                        label = "Meta de ahorro (opcional)",
+                        label = t("Meta de ahorro (opcional)", "Savings goal (optional)"),
+                        currency = currency,
                         error = goalError,
                         hint = if (creating) {
-                            "Déjala vacía si aún no defines una meta."
+                            t("Déjala vacía si aún no defines una meta.", "Leave it empty if you haven't set a goal yet.")
                         } else {
-                            "Déjala vacía para quitar la meta."
+                            t("Déjala vacía para quitar la meta.", "Leave it empty to remove the goal.")
                         }
                     )
-                    if ((parseMoney(goalText.trim()) ?: 0L) > 0L) {
+                    if ((parseMoney(goalText.trim(), currency) ?: 0L) > 0L) {
                         DateField(
-                            label = "Fecha objetivo (opcional)",
+                            label = t("Fecha objetivo (opcional)", "Target date (optional)"),
                             date = target ?: date,
                             error = targetError,
-                            dateLabel = target?.display() ?: "Sin fecha objetivo",
-                            actionLabel = if (target == null) "Elegir" else "Cambiar",
+                            dateLabel = target?.display() ?: t("Sin fecha objetivo", "No target date"),
+                            actionLabel = if (target == null) t("Elegir", "Choose") else t("Cambiar", "Change"),
                             onClick = {
                                 openDatePicker(context, target ?: date, min = date) { picked ->
                                     target = picked
@@ -533,7 +605,7 @@ fun AccountForm(
                                 target = null
                                 targetError = null
                             }) {
-                                Text("Quitar fecha objetivo")
+                                Text(t("Quitar fecha objetivo", "Remove target date"))
                             }
                         }
                     }
@@ -542,8 +614,8 @@ fun AccountForm(
 
             if (creating && kind == Kind.PROJECT) {
                 FormCard(
-                    title = "Inversión inicial",
-                    subtitle = "Registra el gasto con el que abre la cuenta y asígnalo a una sección."
+                    title = t("Inversión inicial", "Initial investment"),
+                    subtitle = t("Registra el gasto con el que abre la cuenta y asígnalo a una sección.", "Record the expense the account opens with and assign it to a section.")
                 ) {
                     MoneyField(
                         value = initialText,
@@ -551,19 +623,20 @@ fun AccountForm(
                             initialText = it
                             initialError = null
                         },
-                        label = "Inversión inicial (opcional)",
+                        label = t("Inversión inicial (opcional)", "Initial investment (optional)"),
+                        currency = currency,
                         error = initialError,
-                        hint = "Si lo dejas vacío, la inversión inicia sin movimientos."
+                        hint = t("Si lo dejas vacío, la inversión inicia sin movimientos.", "If left empty, the investment starts with no transactions.")
                     )
                     OutlinedTextField(
                         value = projectSection,
                         onValueChange = { projectSection = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Sección (opcional)") },
-                        placeholder = { Text("Ej. Local, Equipo") },
+                        label = { Text(t("Sección (opcional)", "Section (optional)")) },
+                        placeholder = { Text(t("Ej. Local, Equipo", "e.g. Premises, Equipment")) },
                         singleLine = true,
                         supportingText = {
-                            Text("Se agregará a las secciones del proyecto.")
+                            Text(t("Se agregará a las secciones del proyecto.", "It will be added to the project's sections."))
                         },
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -571,8 +644,8 @@ fun AccountForm(
             }
 
             FormCard(
-                title = "Portada",
-                subtitle = "Personaliza la foto, el ícono y el color de la cuenta."
+                title = t("Portada", "Cover"),
+                subtitle = t("Personaliza la foto, el ícono y el color de la cuenta.", "Customize the account photo, icon and color.")
             ) {
                 CoverEditor(
                     account = draft,
@@ -581,7 +654,8 @@ fun AccountForm(
                         draft = draft.copy(
                             photo = updated.photo,
                             icon = updated.icon,
-                            color = updated.color
+                            color = updated.color,
+                            customCover = updated.customCover
                         )
                     }
                 )
@@ -616,8 +690,9 @@ fun MovementForm(
     var amountText by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) {
         mutableStateOf(
             when {
-                original != null -> plainAmount(abs(original.amount))
-                newSeed != null && abs(newSeed.amount) > 0L -> plainAmount(abs(newSeed.amount))
+                original != null && abs(original.amount) > 0L -> plainMoney(abs(original.amount), account.currency)
+                original != null -> ""
+                newSeed != null && abs(newSeed.amount) > 0L -> plainMoney(abs(newSeed.amount), account.currency)
                 else -> ""
             }
         )
@@ -642,6 +717,7 @@ fun MovementForm(
     }
     var banner by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) { mutableStateOf<String?>(null) }
     var showDeleteDialog by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) { mutableStateOf(false) }
+    var submitted by remember { mutableStateOf(false) }
 
     val fallbackTitle = movementTitle(account, negative, sectionText.trim())
 
@@ -657,20 +733,28 @@ fun MovementForm(
         account.entries.firstOrNull { it.id == entry.id }?.amount ?: 0L
     } ?: 0L
     val baseBalance = account.balance - previousAmount
-    val parsedCents = parseMoney(amountText)?.takeIf { it > 0L }
+    val parsedCents = parseMoney(amountText, account.currency)?.takeIf { it > 0L }
     val delta = parsedCents?.let { if (negative) -it else it }
     val projectedBalance = delta?.let { baseBalance + it }
 
     fun submit() {
+        if (submitted) return
         val rawAmount = amountText.trim()
-        val cents = parseMoney(rawAmount)
+        val cents = parseMoney(rawAmount, account.currency)
+        val digits = currencyDigits(account.currency)
         val amountErr = when {
-            rawAmount.isEmpty() -> "Ingresa el importe del movimiento."
-            cents == null || cents <= 0L -> "Ingresa un importe válido mayor a 0 (máx. 2 decimales)."
+            rawAmount.isEmpty() -> t("Ingresa el importe del movimiento.", "Enter the transaction amount.")
+            cents == null || cents <= 0L -> t(
+                "Ingresa un importe válido mayor a 0 (máx. $digits decimales).",
+                "Enter a valid amount greater than 0 (max $digits decimals)."
+            )
             else -> null
         }
         val dateErr = if (date.isBefore(account.date)) {
-            "La fecha no puede ser anterior al inicio de la cuenta (${account.date.display()})."
+            t(
+                "La fecha no puede ser anterior al inicio de la cuenta (${account.date.display()}).",
+                "The date cannot be before the account start date (${account.date.display()})."
+            )
         } else {
             null
         }
@@ -679,7 +763,7 @@ fun MovementForm(
         dateError = dateErr
 
         if (amountErr != null || dateErr != null || cents == null) {
-            banner = "Revisa los campos marcados antes de guardar."
+            banner = t("Revisa los campos marcados antes de guardar.", "Check the highlighted fields before saving.")
             return
         }
 
@@ -717,38 +801,56 @@ fun MovementForm(
 
         if (updatedAccount.balance < 0L) {
             banner = if (negative) {
-                "El movimiento dejaría la cuenta con saldo negativo. Reduce el importe o registra una entrada."
+                t(
+                    "El movimiento dejaría la cuenta con saldo negativo. Reduce el importe o registra una entrada.",
+                    "This transaction would leave the account with a negative balance. Reduce the amount or record a deposit."
+                )
             } else {
-                "El movimiento dejaría la cuenta con saldo negativo. Revisa los movimientos de la cuenta."
+                t(
+                    "El movimiento dejaría la cuenta con saldo negativo. Revisa los movimientos de la cuenta.",
+                    "This transaction would leave the account with a negative balance. Review the account transactions."
+                )
             }
         } else {
             banner = null
+            submitted = true
             save(updatedAccount)
         }
     }
 
     fun deleteOriginal() {
+        if (submitted) return
         val target = original ?: return
         val remaining = account.entries.filterNot { it.id == target.id }
         val updatedAccount = account.copy(entries = remaining)
         if (updatedAccount.balance < 0L) {
-            banner = "No se puede eliminar «${target.title}»: la cuenta quedaría con saldo negativo."
+            banner = t(
+                "No se puede eliminar «${target.title}»: la cuenta quedaría con saldo negativo.",
+                "Cannot delete \"${target.title}\": the account would be left with a negative balance."
+            )
         } else {
             banner = null
+            submitted = true
             save(updatedAccount)
         }
     }
 
     val formTitle = if (original != null) {
-        "Editar ${fallbackTitle.lowercase()}"
+        t("Editar ${fallbackTitle.lowercase()}", "Edit ${fallbackTitle.lowercase()}")
     } else {
-        "Nuevo ${fallbackTitle.lowercase()}"
+        t("Nuevo ${fallbackTitle.lowercase()}", "New ${fallbackTitle.lowercase()}")
     }
     val introIcon = if (negative) Icons.Rounded.Remove else Icons.Rounded.Add
     val introText = if (negative) {
-        "Este movimiento restará del saldo de «${account.name}»."
+        t(
+            "Este movimiento restará del saldo de «${account.name}».",
+            "This transaction will subtract from the balance of \"${account.name}\"."
+        )
     } else {
-        "Este movimiento sumará al saldo de «${account.name}»."
+        t(
+            "Este movimiento sumará al saldo de «${account.name}».",
+            "This transaction will add to the balance of \"${account.name}\"."
+        )
     }
 
     Column(
@@ -779,7 +881,7 @@ fun MovementForm(
         ) {
             IntroBanner(icon = introIcon, text = introText)
 
-            FormCard(title = "Movimiento") {
+            FormCard(title = t("Movimiento", "Transaction")) {
                 MoneyField(
                     value = amountText,
                     onValueChange = {
@@ -787,12 +889,13 @@ fun MovementForm(
                         amountError = null
                         banner = null
                     },
-                    label = "Importe *",
+                    label = t("Importe *", "Amount *"),
+                    currency = account.currency,
                     error = amountError,
                     hint = if (negative) {
-                        "Escribe solo el monto; se restará del saldo."
+                        t("Escribe solo el monto; se restará del saldo.", "Enter only the amount; it will be subtracted from the balance.")
                     } else {
-                        "Escribe solo el monto; se sumará al saldo."
+                        t("Escribe solo el monto; se sumará al saldo.", "Enter only the amount; it will be added to the balance.")
                     }
                 )
 
@@ -809,13 +912,13 @@ fun MovementForm(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Saldo actual",
+                                text = t("Saldo actual", "Current balance"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = money(account.balance, hidden),
+                                text = money(account.balance, hidden, account.currency),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -825,7 +928,7 @@ fun MovementForm(
                             horizontalAlignment = Alignment.End
                         ) {
                             Text(
-                                text = "Saldo resultante",
+                                text = t("Saldo resultante", "Resulting balance"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -836,7 +939,7 @@ fun MovementForm(
                                 MaterialTheme.colorScheme.primary
                             }
                             Text(
-                                text = projectedBalance?.let { money(it, hidden) } ?: "—",
+                                text = projectedBalance?.let { money(it, hidden, account.currency) } ?: "—",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = resultColor
@@ -853,15 +956,17 @@ fun MovementForm(
                         banner = null
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    label = { Text("Título") },
+                    label = { Text(t("Título", "Title")) },
                     placeholder = { Text(fallbackTitle) },
                     singleLine = true,
-                    supportingText = { Text("Si lo dejas vacío se usará «$fallbackTitle».") },
+                    supportingText = {
+                        Text(t("Si lo dejas vacío se usará «$fallbackTitle».", "If left empty, \"$fallbackTitle\" will be used."))
+                    },
                     shape = RoundedCornerShape(14.dp)
                 )
 
                 DateField(
-                    label = "Fecha del movimiento",
+                    label = t("Fecha del movimiento", "Transaction date"),
                     date = date,
                     error = dateError,
                     onClick = {
@@ -876,8 +981,8 @@ fun MovementForm(
 
             if (account.kind == Kind.PROJECT) {
                 FormCard(
-                    title = "Sección del proyecto",
-                    subtitle = "Elige una sección existente o escribe una nueva."
+                    title = t("Sección del proyecto", "Project section"),
+                    subtitle = t("Elige una sección existente o escribe una nueva.", "Choose an existing section or write a new one.")
                 ) {
                     if (account.sections.isNotEmpty()) {
                         Row(
@@ -902,16 +1007,16 @@ fun MovementForm(
                         value = sectionText,
                         onValueChange = { updateSection(it) },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Sección (opcional)") },
-                        placeholder = { Text("Ej. Local, Equipo") },
+                        label = { Text(t("Sección (opcional)", "Section (optional)")) },
+                        placeholder = { Text(t("Ej. Local, Equipo", "e.g. Premises, Equipment")) },
                         singleLine = true,
                         supportingText = {
                             val clean = sectionText.trim()
                             when {
-                                clean.isEmpty() -> Text("El movimiento quedará sin sección.")
+                                clean.isEmpty() -> Text(t("El movimiento quedará sin sección.", "The transaction will have no section."))
                                 account.sections.contains(clean) ->
-                                    Text("Se guardará en esta sección del proyecto.")
-                                else -> Text("Se agregará «$clean» a las secciones del proyecto.")
+                                    Text(t("Se guardará en esta sección del proyecto.", "It will be saved in this project section."))
+                                else -> Text(t("Se agregará «$clean» a las secciones del proyecto.", "\"$clean\" will be added to the project sections."))
                             }
                         },
                         shape = RoundedCornerShape(14.dp)
@@ -936,7 +1041,7 @@ fun MovementForm(
                         modifier = Modifier.size(20.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text("Eliminar movimiento", fontWeight = FontWeight.SemiBold)
+                    Text(t("Eliminar movimiento", "Delete transaction"), fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -955,10 +1060,13 @@ fun MovementForm(
                     tint = MaterialTheme.colorScheme.error
                 )
             },
-            title = { Text("¿Eliminar movimiento?") },
+            title = { Text(t("¿Eliminar movimiento?", "Delete transaction?")) },
             text = {
                 Text(
-                    "Se eliminará «${target.title}» por ${money(abs(target.amount), hidden)}."
+                    t(
+                        "Se eliminará «${target.title}» por ${money(abs(target.amount), hidden, account.currency)}.",
+                        "\"${target.title}\" will be deleted for ${money(abs(target.amount), hidden, account.currency)}."
+                    )
                 )
             },
             confirmButton = {
@@ -971,12 +1079,12 @@ fun MovementForm(
                         contentColor = MaterialTheme.colorScheme.error
                     )
                 ) {
-                    Text("Eliminar")
+                    Text(t("Eliminar", "Delete"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeleteDialog = false }) {
-                    Text("Cancelar")
+                    Text(t("Cancelar", "Cancel"))
                 }
             }
         )
@@ -1005,7 +1113,7 @@ private fun FormTopBar(
                     onClick = onCancel,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
                 ) {
-                    Text("Cancelar", fontWeight = FontWeight.Medium)
+                    Text(t("Cancelar", "Cancel"), fontWeight = FontWeight.Medium)
                 }
                 Text(
                     text = title,
@@ -1024,7 +1132,7 @@ private fun FormTopBar(
                     shape = RoundedCornerShape(12.dp),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
                 ) {
-                    Text("Guardar", fontWeight = FontWeight.SemiBold)
+                    Text(t("Guardar", "Save"), fontWeight = FontWeight.SemiBold)
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
@@ -1148,16 +1256,18 @@ private fun MoneyField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
+    currency: String,
     error: String?,
     hint: String
 ) {
+    val digits = currencyDigits(currency)
     OutlinedTextField(
         value = value,
         onValueChange = onValueChange,
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
-        placeholder = { Text("0.00") },
-        prefix = { Text("\$") },
+        placeholder = { Text(if (digits > 0) "0." + "0".repeat(digits) else "0") },
+        prefix = { Text(currency) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         isError = error != null,
@@ -1179,7 +1289,7 @@ private fun DateField(
     error: String?,
     onClick: () -> Unit,
     dateLabel: String = date.display(),
-    actionLabel: String = "Cambiar"
+    actionLabel: String = t("Cambiar", "Change")
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
@@ -1294,6 +1404,3 @@ private fun openDatePicker(
         }
     }.show()
 }
-
-private fun plainAmount(cents: Long): String =
-    if (cents <= 0L) "" else BigDecimal.valueOf(cents, 2).stripTrailingZeros().toPlainString()

@@ -1,0 +1,21 @@
+# Changelog
+
+## 1.0.0
+
+- Versión estable inicial para publicación.
+- Cuentas locales para deudas, inversión y ahorro, con una moneda por cuenta y sin conversión automática.
+- Movimientos, metas, filtros, resumen y exportación a PDF y CSV.
+- Papelera con purga al abrir después de 30 días.
+- Bloqueo optativo y copias de seguridad `.mokai` con contraseña opcional.
+- Descarga para Android de 32 bits (`armeabi-v7a`).
+
+## 0.2.0
+
+- Temas, color personalizado, modo AMOLED y portadas ajustables.
+- Inicio compacto con filtros, búsqueda desplegable y orden persistente.
+- Registro rápido, formulario completo, repetición de movimientos y opción de deshacer.
+- Mejoras en gastos, metas, resumen mensual y liquidación de deudas.
+
+## 0.1.2
+
+- Correcciones de estabilidad y ajustes menores en la experiencia inicial.

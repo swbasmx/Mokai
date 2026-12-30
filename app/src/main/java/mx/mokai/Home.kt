@@ -80,16 +80,17 @@ import java.text.Normalizer
 import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class Filter(val label: String, val kind: Kind?) {
-    ALL("Todas", null),
-    DEBT("Deudas", Kind.DEBT),
-    PROJECT("Inversiones", Kind.PROJECT),
-    SAVING("Ahorros", Kind.SAVING)
+private enum class Filter(val kind: Kind?) {
+    ALL(null),
+    DEBT(Kind.DEBT),
+    PROJECT(Kind.PROJECT),
+    SAVING(Kind.SAVING)
 }
 
 private val FILTERS: List<Filter> = Filter.values().toList()
 private val KINDS: List<Kind> = Kind.values().toList()
-private val SORT_LABELS = listOf("Actividad reciente", "Fecha de creación", "Nombre", "Saldo", "Tipo")
+private const val SORT_COUNT = 5
+private const val DEFAULT_CURRENCY = "MXN"
 private val DIACRITICS = Regex("\\p{M}+")
 
 private data class Totals(
@@ -99,18 +100,36 @@ private data class Totals(
     val lent: Long
 )
 
+private fun Filter.label(): String = when (this) {
+    Filter.ALL -> t("Todas", "All")
+    Filter.DEBT -> t("Deudas", "Debts")
+    Filter.PROJECT -> t("Inversiones", "Investments")
+    Filter.SAVING -> t("Ahorros", "Savings")
+}
+
+private fun Kind.title(): String = when (this) {
+    Kind.DEBT -> t("Deuda", "Debt")
+    Kind.PROJECT -> t("Inversión", "Investment")
+    Kind.SAVING -> t("Ahorro", "Savings")
+}
+
+private fun Kind.descriptionText(): String = when (this) {
+    Kind.DEBT -> t("Registra lo que debes o lo que te deben.", "Record what you owe or what others owe you.")
+    Kind.PROJECT -> t("Da seguimiento al capital de tus proyectos.", "Track the capital in your projects.")
+    Kind.SAVING -> t("Crea fondos y metas para lo que quieres lograr.", "Create funds and goals for what you want to achieve.")
+}
+
+private fun accountLabel(account: Account): String = when {
+    account.kind == Kind.DEBT && account.owedToMe -> t("Me deben", "Owed to me")
+    account.kind == Kind.DEBT -> t("Debo", "I owe")
+    else -> account.kind.title()
+}
+
 private val Kind.icon: ImageVector
     get() = when (this) {
         Kind.DEBT -> Icons.Rounded.CreditCard
         Kind.PROJECT -> Icons.Rounded.TrendingUp
         Kind.SAVING -> Icons.Rounded.Savings
-    }
-
-private val Kind.description: String
-    get() = when (this) {
-        Kind.DEBT -> "Registra lo que debes o lo que te deben."
-        Kind.PROJECT -> "Da seguimiento al capital de tus proyectos."
-        Kind.SAVING -> "Crea fondos y metas para lo que quieres lograr."
     }
 
 private fun normalizeText(value: String): String =
@@ -121,32 +140,55 @@ private fun matchesQuery(account: Account, needle: String): Boolean {
     if (needle.isEmpty()) return true
     return normalizeText(account.name).contains(needle) ||
         normalizeText(account.label).contains(needle) ||
-        normalizeText(account.note).contains(needle)
+        normalizeText(account.note).contains(needle) ||
+        normalizeText(account.currency).contains(needle)
 }
 
-private fun totalsOf(accounts: List<Account>): Totals {
-    var savings = 0L
-    var investment = 0L
-    var owed = 0L
-    var lent = 0L
-    accounts.forEach { account ->
-        if (account.archived) return@forEach
-        when {
-            account.kind == Kind.SAVING -> savings += account.balance
-            account.kind == Kind.PROJECT -> investment += account.balance
-            account.owedToMe -> lent += account.balance
-            else -> owed += account.balance
+private fun currencyOf(account: Account): String =
+    account.currency.trim().uppercase(Locale.ROOT).ifEmpty { DEFAULT_CURRENCY }
+
+private fun totalsOf(accounts: List<Account>): Map<String, Totals> {
+    val grouped = accounts.filter { !it.archived }.groupBy { currencyOf(it) }
+    val ordered = grouped.keys.sortedWith(
+        compareBy<String> { if (it == DEFAULT_CURRENCY) 0 else 1 }.thenBy { it }
+    )
+    val result = linkedMapOf<String, Totals>()
+    ordered.forEach { currency ->
+        var savings = 0L
+        var investment = 0L
+        var owed = 0L
+        var lent = 0L
+        grouped.getValue(currency).forEach { account ->
+            when {
+                account.kind == Kind.SAVING -> savings += account.balance
+                account.kind == Kind.PROJECT -> investment += account.balance
+                account.owedToMe -> lent += account.balance
+                else -> owed += account.balance
+            }
         }
+        result[currency] = Totals(savings = savings, investment = investment, owed = owed, lent = lent)
     }
-    return Totals(savings = savings, investment = investment, owed = owed, lent = lent)
+    return result
 }
 
 private fun comparatorOf(book: Book): Comparator<Account> {
     val order = book.accounts.withIndex().associate { it.value.id to it.index }
-    val base: Comparator<Account> = when (book.sort.coerceIn(0, SORT_LABELS.lastIndex)) {
+    val sort = book.sort.coerceIn(0, SORT_COUNT - 1)
+    if (sort == 3) {
+        val balance = if (book.reverse) {
+            compareByDescending<Account> { it.balance }
+        } else {
+            compareBy<Account> { it.balance }
+        }
+        return compareBy<Account> { currencyOf(it) }
+            .then(compareByDescending<Account> { it.pinned })
+            .then(balance)
+            .thenBy { normalizeText(it.name) }
+            .thenBy { it.id }
+    }
+    val base: Comparator<Account> = when (sort) {
         1 -> compareBy<Account> { it.date }.thenBy { normalizeText(it.name) }.thenBy { it.id }
         2 -> compareBy<Account> { normalizeText(it.name) }.thenBy { it.date }.thenBy { it.id }
-        3 -> compareBy<Account> { it.balance }.thenBy { normalizeText(it.name) }.thenBy { it.id }
         4 -> compareBy<Account> { it.kind.ordinal }.thenBy { normalizeText(it.name) }.thenBy { it.id }
         else -> compareBy<Account> { order[it.id] ?: Int.MAX_VALUE }.thenBy { it.id }
     }
@@ -256,7 +298,7 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
                 .align(Alignment.BottomEnd)
                 .padding(end = 20.dp, bottom = 16.dp),
             icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-            text = { Text("Añadir") }
+            text = { Text(t("Añadir", "Add")) }
         )
     }
 
@@ -300,7 +342,11 @@ private fun HomeHeader(
             FilledTonalIconButton(onClick = onToggleHidden) {
                 Icon(
                     imageVector = if (book.hidden) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                    contentDescription = if (book.hidden) "Mostrar importes" else "Ocultar importes"
+                    contentDescription = if (book.hidden) {
+                        t("Mostrar importes", "Show amounts")
+                    } else {
+                        t("Ocultar importes", "Hide amounts")
+                    }
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -311,7 +357,11 @@ private fun HomeHeader(
             ) {
                 Icon(
                     imageVector = if (showSearch) Icons.Rounded.Close else Icons.Rounded.Search,
-                    contentDescription = if (showSearch) "Cerrar búsqueda" else "Buscar cuentas"
+                    contentDescription = if (showSearch) {
+                        t("Cerrar búsqueda", "Close search")
+                    } else {
+                        t("Buscar cuentas", "Search accounts")
+                    }
                 )
             }
         }
@@ -321,11 +371,14 @@ private fun HomeHeader(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                placeholder = { Text("Buscar cuentas") },
+                placeholder = { Text(t("Buscar cuentas", "Search accounts")) },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 trailingIcon = {
                     IconButton(onClick = onCloseSearch) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Cerrar y limpiar búsqueda")
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = t("Cerrar y limpiar búsqueda", "Close and clear search")
+                        )
                     }
                 },
                 singleLine = true,
@@ -336,7 +389,13 @@ private fun HomeHeader(
 }
 
 @Composable
-private fun SummaryCard(totals: Totals, hidden: Boolean) {
+private fun SummaryCard(totals: Map<String, Totals>, hidden: Boolean) {
+    val currencies = remember(totals) {
+        totals.keys.toList().ifEmpty { listOf(DEFAULT_CURRENCY) }
+    }
+    var selectedCurrency by rememberSaveable { mutableStateOf("") }
+    val currency = selectedCurrency.takeIf { it in currencies } ?: currencies.first()
+    val current = totals[currency] ?: Totals(0L, 0L, 0L, 0L)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.extraLarge,
@@ -344,23 +403,41 @@ private fun SummaryCard(totals: Totals, hidden: Boolean) {
     ) {
         Column(Modifier.padding(12.dp)) {
             Text(
-                text = "Totales activos",
+                text = t("Totales activos", "Active totals"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
+            if (currencies.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    currencies.forEach { option ->
+                        FilterChip(
+                            selected = option == currency,
+                            onClick = { selectedCurrency = option },
+                            label = { Text(option) },
+                            shape = CircleShape
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryTile(
                     icon = Icons.Rounded.Savings,
-                    label = "Ahorro",
-                    value = money(totals.savings, hidden),
+                    label = t("Ahorro", "Savings"),
+                    value = money(current.savings, hidden, currency),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
                 SummaryTile(
                     icon = Icons.Rounded.TrendingUp,
-                    label = "Inversión",
-                    value = money(totals.investment, hidden),
+                    label = t("Inversión", "Investment"),
+                    value = money(current.investment, hidden, currency),
                     tint = MaterialTheme.colorScheme.tertiary,
                     modifier = Modifier.weight(1f)
                 )
@@ -369,15 +446,15 @@ private fun SummaryCard(totals: Totals, hidden: Boolean) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SummaryTile(
                     icon = Icons.Rounded.CreditCard,
-                    label = "Debo",
-                    value = money(totals.owed, hidden),
+                    label = t("Debo", "I owe"),
+                    value = money(current.owed, hidden, currency),
                     tint = MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f)
                 )
                 SummaryTile(
                     icon = Icons.Rounded.AccountBalanceWallet,
-                    label = "Me deben",
-                    value = money(totals.lent, hidden),
+                    label = t("Me deben", "Owed to me"),
+                    value = money(current.lent, hidden, currency),
                     tint = MaterialTheme.colorScheme.secondary,
                     modifier = Modifier.weight(1f)
                 )
@@ -446,7 +523,7 @@ private fun FilterRow(filter: Filter, onFilter: (Filter) -> Unit) {
             FilterChip(
                 selected = option == filter,
                 onClick = { onFilter(option) },
-                label = { Text(option.label) },
+                label = { Text(option.label()) },
                 shape = CircleShape,
                 leadingIcon = if (option == filter) {
                     {
@@ -473,17 +550,25 @@ private fun AccountsBar(
     onToggleGrid: () -> Unit
 ) {
     var sortExpanded by rememberSaveable { mutableStateOf(false) }
-    val selectedSort = book.sort.coerceIn(0, SORT_LABELS.lastIndex)
+    val selectedSort = book.sort.coerceIn(0, SORT_COUNT - 1)
+    val sortLabels = listOf(
+        t("Actividad reciente", "Recent activity"),
+        t("Fecha de creación", "Creation date"),
+        t("Nombre", "Name"),
+        t("Saldo", "Balance"),
+        t("Tipo", "Type")
+    )
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "Mis cuentas",
+                text = t("Mis cuentas", "My accounts"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Spacer(Modifier.width(6.dp))
             Text(
@@ -498,14 +583,14 @@ private fun AccountsBar(
             FilledTonalIconButton(onClick = { sortExpanded = true }) {
                 Icon(
                     imageVector = Icons.Rounded.Sort,
-                    contentDescription = "Ordenar cuentas"
+                    contentDescription = t("Ordenar cuentas", "Sort accounts")
                 )
             }
             DropdownMenu(
                 expanded = sortExpanded,
                 onDismissRequest = { sortExpanded = false }
             ) {
-                SORT_LABELS.forEachIndexed { index, label ->
+                sortLabels.forEachIndexed { index, label ->
                     DropdownMenuItem(
                         text = { Text(label) },
                         leadingIcon = {
@@ -525,7 +610,15 @@ private fun AccountsBar(
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 DropdownMenuItem(
-                    text = { Text(if (book.reverse) "Orden invertido" else "Orden normal") },
+                    text = {
+                        Text(
+                            if (book.reverse) {
+                                t("Orden invertido", "Reversed order")
+                            } else {
+                                t("Orden normal", "Normal order")
+                            }
+                        )
+                    },
                     leadingIcon = {
                         Icon(
                             imageVector = if (book.reverse) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
@@ -544,7 +637,11 @@ private fun AccountsBar(
         FilledTonalIconButton(onClick = onToggleGrid) {
             Icon(
                 imageVector = if (book.grid) Icons.Rounded.ViewList else Icons.Rounded.GridView,
-                contentDescription = if (book.grid) "Ver como lista" else "Ver como cuadrícula"
+                contentDescription = if (book.grid) {
+                    t("Ver como lista", "View as list")
+                } else {
+                    t("Ver como cuadrícula", "View as grid")
+                }
             )
         }
     }
@@ -572,7 +669,7 @@ private fun EmptyState(hasAccounts: Boolean, onClear: () -> Unit) {
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = if (hasAccounts) "Sin resultados" else "Aún no hay cuentas",
+            text = if (hasAccounts) t("Sin resultados", "No results") else t("Aún no hay cuentas", "No accounts yet"),
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center
@@ -580,9 +677,12 @@ private fun EmptyState(hasAccounts: Boolean, onClear: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (hasAccounts) {
-                "Cambia el filtro o prueba con otra búsqueda."
+                t("Cambia el filtro o prueba con otra búsqueda.", "Change the filter or try another search.")
             } else {
-                "Toca Añadir para registrar tu primera deuda, inversión o ahorro."
+                t(
+                    "Toca Añadir para registrar tu primera deuda, inversión o ahorro.",
+                    "Tap Add to record your first debt, investment or savings."
+                )
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -591,7 +691,7 @@ private fun EmptyState(hasAccounts: Boolean, onClear: () -> Unit) {
         if (hasAccounts) {
             Spacer(Modifier.height(10.dp))
             TextButton(onClick = onClear) {
-                Text("Limpiar búsqueda y filtros")
+                Text(t("Limpiar búsqueda y filtros", "Clear search and filters"))
             }
         }
     }
@@ -614,7 +714,7 @@ private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
                 if (account.pinned) {
                     Icon(
                         imageVector = Icons.Rounded.PushPin,
-                        contentDescription = "Fijada",
+                        contentDescription = t("Fijada", "Pinned"),
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(14.dp)
                     )
@@ -630,7 +730,7 @@ private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             }
             Spacer(Modifier.height(2.dp))
             Text(
-                text = account.label,
+                text = accountLabel(account),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -642,7 +742,7 @@ private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             }
         }
         Spacer(Modifier.width(10.dp))
-        val amount = money(account.balance, hidden)
+        val amount = money(account.balance, hidden, account.currency)
         Text(
             text = amount,
             style = if (amount.length > 12) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
@@ -671,7 +771,7 @@ private fun AccountTile(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             if (account.pinned) {
                 Icon(
                     imageVector = Icons.Rounded.PushPin,
-                    contentDescription = "Fijada",
+                    contentDescription = t("Fijada", "Pinned"),
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(14.dp)
                 )
@@ -687,7 +787,7 @@ private fun AccountTile(account: Account, hidden: Boolean, onOpen: () -> Unit) {
         }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = account.label,
+            text = accountLabel(account),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -695,7 +795,7 @@ private fun AccountTile(account: Account, hidden: Boolean, onOpen: () -> Unit) {
             modifier = Modifier.padding(horizontal = 2.dp)
         )
         Spacer(Modifier.height(2.dp))
-        val amount = money(account.balance, hidden)
+        val amount = money(account.balance, hidden, account.currency)
         Text(
             text = amount,
             style = if (amount.length > 12) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleMedium,
@@ -731,11 +831,12 @@ private fun GoalProgress(account: Account, hidden: Boolean, modifier: Modifier =
             strokeCap = StrokeCap.Round
         )
         Spacer(Modifier.height(4.dp))
+        val goalText = money(goal, hidden, account.currency)
         Text(
             text = if (hidden) {
-                "Meta ${money(goal, hidden)}"
+                t("Meta $goalText", "Goal $goalText")
             } else {
-                "Meta ${money(goal, hidden)} · $percent%"
+                t("Meta $goalText · $percent%", "Goal $goalText · $percent%")
             },
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -755,13 +856,13 @@ private fun AddSheetContent(onCreate: (Kind) -> Unit) {
             .padding(start = 20.dp, end = 20.dp, bottom = 28.dp)
     ) {
         Text(
-            text = "Añadir cuenta",
+            text = t("Añadir cuenta", "Add account"),
             style = MaterialTheme.typography.titleLarge,
             fontWeight = FontWeight.SemiBold
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Elige qué tipo de registro quieres crear.",
+            text = t("Elige qué tipo de registro quieres crear.", "Choose the kind of record you want to create."),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -803,13 +904,13 @@ private fun SheetOption(kind: Kind, onClick: () -> Unit) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                text = kind.label,
+                text = kind.title(),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Medium
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = kind.description,
+                text = kind.descriptionText(),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -829,7 +930,11 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
     val archived = remember(book.accounts) {
         book.accounts.filter { it.archived }.sortedBy { normalizeText(it.name) }
     }
-    val themeOptions = remember { listOf("Sistema", "Claro", "Oscuro") }
+    val themeOptions = listOf(
+        t("Sistema", "System"),
+        t("Claro", "Light"),
+        t("Oscuro", "Dark")
+    )
     val selectedTheme = book.theme.coerceIn(0, 2)
 
     Column(
@@ -839,18 +944,18 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
             .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 32.dp)
     ) {
         Text(
-            text = "Ajustes",
+            text = t("Ajustes", "Settings"),
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.Bold
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "Personaliza tu biblioteca y tu privacidad.",
+            text = t("Personaliza tu biblioteca y tu privacidad.", "Customize your library and privacy."),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
-        SectionTitle("Apariencia")
+        SectionTitle(t("Apariencia", "Appearance"))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
@@ -858,13 +963,16 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
         ) {
             Column(Modifier.padding(16.dp)) {
                 Text(
-                    text = "Tema",
+                    text = t("Tema", "Theme"),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Medium
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "Sistema sigue la configuración de tu dispositivo.",
+                    text = t(
+                        "Sistema sigue la configuración de tu dispositivo.",
+                        "System follows your device settings."
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -885,15 +993,21 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                 Spacer(Modifier.height(12.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
-                    title = "Resumen",
-                    description = "Muestra los totales por categoría en Inicio.",
+                    title = t("Resumen", "Summary"),
+                    description = t(
+                        "Muestra los totales por categoría en Inicio.",
+                        "Shows totals by category on Home."
+                    ),
                     checked = book.summary,
                     onCheckedChange = { change(book.copy(summary = it)) }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
-                    title = "Colores de portada",
-                    description = "Aplica colores distintivos a las portadas de tus cuentas.",
+                    title = t("Colores de portada", "Cover colors"),
+                    description = t(
+                        "Aplica colores distintivos a las portadas de tus cuentas.",
+                        "Applies distinctive colors to your account covers."
+                    ),
                     checked = book.photoColors,
                     onCheckedChange = { change(book.copy(photoColors = it)) }
                 )
@@ -902,7 +1016,7 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
         Spacer(Modifier.height(12.dp))
         AppearanceSettings(book, change)
 
-        SectionTitle("Privacidad y vista")
+        SectionTitle(t("Privacidad y vista", "Privacy and display"))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
@@ -910,25 +1024,36 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
         ) {
             Column(Modifier.padding(16.dp)) {
                 ToggleRow(
-                    title = "Ocultar importes",
-                    description = "Reemplaza los montos por •••• para mostrar la pantalla con discreción.",
+                    title = t("Ocultar importes", "Hide amounts"),
+                    description = t(
+                        "Reemplaza los montos por •••• para mostrar la pantalla con discreción.",
+                        "Replaces amounts with •••• to show the screen discreetly."
+                    ),
                     checked = book.hidden,
                     onCheckedChange = { change(book.copy(hidden = it)) }
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 ToggleRow(
-                    title = "Vista en cuadrícula",
-                    description = "Muestra tus cuentas como portadas; desactívalo para verlas en filas.",
+                    title = t("Vista en cuadrícula", "Grid view"),
+                    description = t(
+                        "Muestra tus cuentas como portadas; desactívalo para verlas en filas.",
+                        "Shows your accounts as covers; turn it off to see them in rows."
+                    ),
                     checked = book.grid,
                     onCheckedChange = { change(book.copy(grid = it)) }
                 )
             }
         }
 
-        SectionTitle("Datos y preferencias")
-        BackupSettings(book, change)
+        SectionTitle(t("Seguridad", "Security"))
+        SecuritySettings(book, change)
 
-        SectionTitle("Cuentas archivadas")
+        SectionTitle(t("Datos y preferencias", "Data and preferences"))
+        BackupSettings(book, change)
+        LanguageSettings(book, change)
+        TrashSettings(book, change)
+
+        SectionTitle(t("Cuentas archivadas", "Archived accounts"))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
@@ -962,9 +1087,13 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = if (archived.isEmpty()) {
-                                "Sin cuentas archivadas"
+                                t("Sin cuentas archivadas", "No archived accounts")
                             } else {
-                                "${archived.size} ${if (archived.size == 1) "cuenta archivada" else "cuentas archivadas"}"
+                                "${archived.size} " + if (archived.size == 1) {
+                                    t("cuenta archivada", "archived account")
+                                } else {
+                                    t("cuentas archivadas", "archived accounts")
+                                }
                             },
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium
@@ -972,11 +1101,14 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                         Spacer(Modifier.height(2.dp))
                         Text(
                             text = if (archived.isEmpty()) {
-                                "Cuando archives una cuenta aparecerá aquí."
+                                t(
+                                    "Cuando archives una cuenta aparecerá aquí.",
+                                    "When you archive an account, it will appear here."
+                                )
                             } else if (showArchived) {
-                                "Toca para ocultarlas."
+                                t("Toca para ocultarlas.", "Tap to hide them.")
                             } else {
-                                "Toca para verlas y abrirlas."
+                                t("Toca para verlas y abrirlas.", "Tap to view and open them.")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1007,7 +1139,7 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
             }
         }
 
-        SectionTitle("Información")
+        SectionTitle(t("Información", "Information"))
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = MaterialTheme.shapes.extraLarge,
@@ -1023,32 +1155,22 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
-                        text = "Datos locales · MXN",
+                        text = t("Datos locales", "Local data"),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Medium
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Tus cuentas se guardan únicamente en este dispositivo. Los importes se capturan y muestran en pesos mexicanos (MXN).",
+                        text = t(
+                            "Tus cuentas se guardan únicamente en este dispositivo. Los importes se muestran en la divisa de cada cuenta.",
+                            "Your accounts are stored only on this device. Amounts are shown in each account's currency."
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.height(12.dp))
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    Spacer(Modifier.height(12.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "Versión",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "0.2.0",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
+                    AboutSettings()
                 }
             }
         }
@@ -1118,7 +1240,7 @@ private fun ArchivedRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = account.label,
+                text = accountLabel(account),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
@@ -1127,7 +1249,7 @@ private fun ArchivedRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
         }
         Spacer(Modifier.width(8.dp))
         Text(
-            text = money(account.balance, hidden),
+            text = money(account.balance, hidden, account.currency),
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,

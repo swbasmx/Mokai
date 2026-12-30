@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Pets
 import androidx.compose.material.icons.rounded.Restaurant
@@ -72,6 +73,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
@@ -99,20 +101,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val MAX_PHOTO = 840
-private const val READ_ERROR = "No se pudo leer la imagen. Prueba con otra foto."
-private const val SAVE_ERROR = "No se pudo guardar la foto. Inténtalo de nuevo."
-private const val PICK_ERROR = "No se pudo abrir el selector de fotos."
+private fun readError() = t("No se pudo leer la imagen. Prueba con otra foto.", "Couldn't read the image. Try another photo.")
+private fun saveError() = t("No se pudo guardar la foto. Inténtalo de nuevo.", "Couldn't save the photo. Try again.")
+private fun pickError() = t("No se pudo abrir el selector de fotos.", "Couldn't open the photo picker.")
 
+// Conservar los 6 primeros índices; los nuevos colores se agregan al final.
 private val CoverColors = listOf(
-    Color(0xFF3F6FD8),
-    Color(0xFF1F9D7A),
-    Color(0xFFD9822B),
-    Color(0xFFD6456B),
-    Color(0xFF7C5CDB),
-    Color(0xFF1F8FA3)
+    Color(0xFF3876F0), Color(0xFF11A579), Color(0xFFEA8B1E), Color(0xFFE84371),
+    Color(0xFF8459EE), Color(0xFF12A3BA), Color(0xFFE53935), Color(0xFFFDD835),
+    Color(0xFFFB8C00), Color(0xFF8E24AA), Color(0xFF00ACC1), Color(0xFF7CB342),
+    Color(0xFF5C6BC0), Color(0xFFD81B60), Color(0xFF00897B), Color(0xFF6D4C41),
+    Color(0xFF546E7A), Color(0xFF212121)
 )
 
-private val CoverColorNames = listOf("Azul", "Verde", "Ámbar", "Rosa", "Violeta", "Turquesa")
+private fun coverColorNames() = listOf(
+    t("Azul", "Blue"), t("Verde", "Green"), t("Ámbar", "Amber"), t("Rosa", "Pink"),
+    t("Violeta", "Violet"), t("Turquesa", "Turquoise"), t("Rojo", "Red"), t("Amarillo", "Yellow"),
+    t("Naranja", "Orange"), t("Magenta", "Magenta"), t("Cian", "Cyan"), t("Lima", "Lime"),
+    t("Índigo", "Indigo"), t("Fucsia", "Fuchsia"), t("Jade", "Jade"), t("Café", "Coffee"),
+    t("Acero", "Slate"), t("Grafito", "Graphite")
+)
 
 // Mantener orden/índices existentes; nuevos iconos se agregan al final.
 private val CoverIcons = listOf(
@@ -139,24 +147,41 @@ private val CoverIcons = listOf(
     Icons.Rounded.BakeryDining
 )
 
-private val CoverIconNames = listOf(
-    "Tarjeta", "Crecimiento", "Ahorro", "Cartera", "Banco", "Pagos",
-    "Compras", "Hogar", "Auto", "Viajes", "Escuela", "Favorito",
-    "Agricultura", "Cultivo", "Animales", "Herramientas", "Reparación",
-    "Construcción", "Camión", "Comida", "Panadería"
+private fun coverIconNames() = listOf(
+    t("Tarjeta", "Card"), t("Crecimiento", "Growth"), t("Ahorro", "Savings"), t("Cartera", "Wallet"),
+    t("Banco", "Bank"), t("Pagos", "Payments"), t("Compras", "Shopping"), t("Hogar", "Home"),
+    t("Auto", "Car"), t("Viajes", "Travel"), t("Escuela", "School"), t("Favorito", "Favorite"),
+    t("Agricultura", "Agriculture"), t("Cultivo", "Crops"), t("Animales", "Pets"), t("Herramientas", "Tools"),
+    t("Reparación", "Repair"), t("Construcción", "Construction"), t("Camión", "Truck"), t("Comida", "Food"),
+    t("Panadería", "Bakery")
 )
 
 private class CoverException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 private fun coverColor(index: Int): Color = CoverColors.getOrElse(index) { CoverColors[0] }
 
+private fun coverColor(account: Account): Color =
+    account.customCover?.let { Color(it) } ?: coverColor(account.color)
+
 @Composable
 private fun tonalCover(base: Color): Pair<Color, Color> {
     val surface = MaterialTheme.colorScheme.surface
     val dark = surface.luminance() < 0.5f
-    val container = lerp(surface, base, if (dark) 0.30f else 0.16f)
-    val tint = if (dark) lerp(base, Color.White, 0.35f) else lerp(base, Color.Black, 0.20f)
-    return container to tint
+    val intensity = LocalBook.current.intensity.coerceIn(0, 3)
+    val mix = when (intensity) {
+        0 -> if (dark) 0.20f else 0.12f
+        1 -> if (dark) 0.42f else 0.30f
+        2 -> if (dark) 0.62f else 0.50f
+        else -> 1f
+    }
+    val container = lerp(surface, base, mix)
+    val tint = when (intensity) {
+        0 -> if (dark) lerp(base, Color.White, 0.40f) else lerp(base, Color.Black, 0.25f)
+        1 -> if (dark) lerp(base, Color.White, 0.25f) else lerp(base, Color.Black, 0.12f)
+        2 -> if (dark) lerp(base, Color.White, 0.12f) else lerp(base, Color.Black, 0.05f)
+        else -> if (contrast(Color.White, container) >= contrast(Color.Black, container)) Color.White else Color.Black
+    }
+    return container to readable(tint, container)
 }
 
 @Composable
@@ -169,7 +194,7 @@ private fun coverShape(): RoundedCornerShape = when (LocalBook.current.coverShap
 @Composable
 fun Cover(account: Account, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val base = coverColor(account.color)
+    val base = coverColor(account)
     val (container, tint) = tonalCover(base)
     val shape = coverShape()
     val file = remember(account.photo) { account.photo.takeIf { it.isNotBlank() }?.let { File(it) } }
@@ -219,7 +244,7 @@ fun DetailCover(account: Account) {
     Cover(
         account = account,
         modifier = shapeModifier
-            .semantics { contentDescription = "Ampliar foto de ${account.name}" }
+            .semantics { contentDescription = t("Ampliar foto de ${account.name}", "Enlarge photo of ${account.name}") }
             .clickable { open = true }
     )
     if (open) {
@@ -263,9 +288,9 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: CoverException) {
-                error = e.message ?: READ_ERROR
+                error = e.message ?: readError()
             } catch (e: Exception) {
-                error = SAVE_ERROR
+                error = saveError()
             } finally {
                 busy = false
             }
@@ -290,7 +315,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                         try {
                             picker.launch("image/*")
                         } catch (_: Exception) {
-                            error = PICK_ERROR
+                            error = pickError()
                         }
                     },
                     enabled = !busy
@@ -302,9 +327,9 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                             color = LocalContentColor.current
                         )
                         Spacer(Modifier.width(8.dp))
-                        Text("Guardando…")
+                        Text(t("Guardando…", "Saving…"))
                     } else {
-                        Text(if (account.photo.isBlank()) "Elegir foto" else "Cambiar foto")
+                        Text(if (account.photo.isBlank()) t("Elegir foto", "Choose photo") else t("Cambiar foto", "Change photo"))
                     }
                 }
                 if (account.photo.isNotBlank()) {
@@ -317,10 +342,11 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                             }
                         },
                         enabled = !busy
-                    ) { Text("Quitar foto") }
+                    ) { Text(t("Quitar foto", "Remove photo")) }
                 }
                 Text(
-                    text = if (account.photo.isBlank()) "O elige un icono" else "Foto privada de la app",
+                    text = if (account.photo.isBlank()) t("O elige un icono", "Or pick an icon")
+                    else t("Foto privada de la app", "Private app photo"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -331,38 +357,44 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
             Text(text = message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
 
+        val hide = t("Ocultar iconos y colores", "Hide icons & colors")
+        val show = t("Mostrar iconos y colores", "Show icons & colors")
         TextButton(
             onClick = { showOptions = !showOptions },
-            modifier = Modifier.semantics { contentDescription = if (showOptions) "Ocultar iconos y colores" else "Mostrar iconos y colores" }
+            modifier = Modifier.semantics { contentDescription = if (showOptions) hide else show }
         ) {
             Icon(
                 imageVector = if (showOptions) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null
             )
             Spacer(Modifier.width(4.dp))
-            Text(if (showOptions) "Ocultar iconos y colores" else "Iconos y colores")
+            Text(if (showOptions) hide else t("Iconos y colores", "Icons & colors"))
         }
 
         AnimatedVisibility(visible = showOptions) {
+            val iconNames = coverIconNames()
+            val colorNames = coverColorNames()
+            val tintFactor = when (LocalBook.current.intensity.coerceIn(0, 3)) {
+                0 -> .04f; 1 -> .10f; 2 -> .18f; else -> .26f
+            }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Icono", style = MaterialTheme.typography.titleSmall)
+                Text(t("Icono", "Icon"), style = MaterialTheme.typography.titleSmall)
                 CoverIcons.chunked(6).forEachIndexed { rowIndex, rowIcons ->
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         rowIcons.forEachIndexed { column, icon ->
                             val index = rowIndex * 6 + column
                             val selected = account.icon == index
-                            val (background, foreground) = if (selected) {
-                                tonalCover(coverColor(account.color))
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f) to
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                            val selectedCover = if (selected) tonalCover(coverColor(account)) else null
+                            val background = selectedCover?.first
+                                ?: lerp(MaterialTheme.colorScheme.surfaceVariant, coverColor(account), tintFactor)
+                            val foreground = selectedCover?.second
+                                ?: readable(MaterialTheme.colorScheme.onSurfaceVariant, background)
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(CircleShape)
                                     .background(background)
-                                    .semantics { contentDescription = CoverIconNames[index] }
+                                    .semantics { contentDescription = iconNames[index] }
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
@@ -376,34 +408,75 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                     }
                 }
 
-                Text("Color", style = MaterialTheme.typography.titleSmall)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    CoverColors.forEachIndexed { index, swatch ->
-                        val selected = account.color == index
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .clip(CircleShape)
-                                .semantics { contentDescription = CoverColorNames[index] }
-                                .selectable(
-                                    selected = selected,
-                                    role = Role.RadioButton,
-                                    onClick = { latestChange(latestAccount.copy(color = index)) }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
+                Text(t("Color", "Color"), style = MaterialTheme.typography.titleSmall)
+                CoverColors.chunked(6).forEachIndexed { rowIndex, row ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        row.forEachIndexed { column, swatch ->
+                            val index = rowIndex * 6 + column
+                            val selected = account.customCover == null && account.color == index
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .then(
-                                        if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        else Modifier
-                                    )
-                                    .padding(5.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
-                                    .background(swatch)
-                            )
+                                    .semantics { contentDescription = colorNames[index] }
+                                    .selectable(
+                                        selected = selected,
+                                        role = Role.RadioButton,
+                                        onClick = { latestChange(latestAccount.copy(color = index, customCover = null)) }
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .then(
+                                            if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                            else Modifier
+                                        )
+                                        .padding(5.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch)
+                                )
+                            }
                         }
+                    }
+                }
+                val custom = latestAccount.customCover
+                val customLabel = t("Personalizado", "Custom")
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .semantics { contentDescription = customLabel }
+                            .selectable(
+                                selected = custom != null,
+                                role = Role.RadioButton,
+                                onClick = {
+                                    latestChange(latestAccount.copy(
+                                        customCover = custom ?: coverColor(latestAccount).toArgb()
+                                    ))
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .then(if (custom != null) Modifier.border(2.dp, MaterialTheme.colorScheme.onSurface, CircleShape) else Modifier)
+                                .clip(CircleShape)
+                                .background(if (custom != null) Color(custom) else MaterialTheme.colorScheme.surfaceVariant),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (custom == null) Icon(Icons.Rounded.Palette, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(customLabel, style = MaterialTheme.typography.labelMedium)
+                }
+                if (custom != null) {
+                    RgbPicker(t("Color personalizado", "Custom color"), custom) {
+                        latestChange(latestAccount.copy(customCover = it))
                     }
                 }
             }
@@ -413,7 +486,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
 
 @Composable
 fun coverAccent(account: Account): Color {
-    val fallback = remember(account.color) { coverColor(account.color) }
+    val fallback = remember(account.color, account.customCover) { coverColor(account) }
     val photoPath = remember(account.photo) { account.photo.takeIf { it.isNotBlank() } }
     val appContext = LocalContext.current.applicationContext
     var accent by remember(photoPath) { mutableStateOf<Color?>(null) }
@@ -435,11 +508,11 @@ fun coverAccent(account: Account): Color {
                     ?: return@withContext null
                 val bitmap = drawable.toSoftwareBitmap()
                 val palette = Palette.from(bitmap).generate()
-                val swatch = palette.dominantSwatch
-                    ?: palette.vibrantSwatch
-                    ?: palette.mutedSwatch
+                val swatch = palette.vibrantSwatch
                     ?: palette.lightVibrantSwatch
                     ?: palette.darkVibrantSwatch
+                    ?: palette.dominantSwatch
+                    ?: palette.mutedSwatch
                     ?: palette.lightMutedSwatch
                     ?: palette.darkMutedSwatch
                 swatch?.let { Color(it.rgb) }
@@ -464,22 +537,22 @@ private suspend fun persistCover(context: Context, uri: Uri): String = withConte
         .build()
     val decoded: Bitmap = try {
         val drawable = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
-            ?: throw CoverException(READ_ERROR)
+            ?: throw CoverException(readError())
         drawable.toSoftwareBitmap()
     } catch (e: CancellationException) {
         throw e
     } catch (e: CoverException) {
         throw e
     } catch (e: Exception) {
-        throw CoverException(READ_ERROR, e)
+        throw CoverException(readError(), e)
     } catch (e: OutOfMemoryError) {
-        throw CoverException(READ_ERROR, e)
+        throw CoverException(readError(), e)
     }
 
     val out: Bitmap = try {
         if (maxOf(decoded.width, decoded.height) > MAX_PHOTO) decoded.scaledToFit(MAX_PHOTO) else decoded
     } catch (e: OutOfMemoryError) {
-        throw CoverException(READ_ERROR, e)
+        throw CoverException(readError(), e)
     }
 
     val target = File(context.filesDir, "cover_${UUID.randomUUID()}.jpg")
@@ -494,10 +567,10 @@ private suspend fun persistCover(context: Context, uri: Uri): String = withConte
         throw e
     } catch (e: Exception) {
         target.delete()
-        throw CoverException(SAVE_ERROR, e)
+        throw CoverException(saveError(), e)
     } catch (e: OutOfMemoryError) {
         target.delete()
-        throw CoverException(SAVE_ERROR, e)
+        throw CoverException(saveError(), e)
     } finally {
         if (out !== decoded) out.recycle()
     }

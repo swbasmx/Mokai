@@ -31,7 +31,7 @@ fun storeBook(context: Context, book: Book) {
 
 internal fun encodeBook(book: Book): String {
     val accounts = JSONArray()
-    for (account in book.accounts) {
+    for (account in book.accounts + book.trash.map { it.data }) {
         val sections = JSONArray()
         for (section in account.sections) sections.put(section)
 
@@ -57,6 +57,8 @@ internal fun encodeBook(book: Book): String {
                 .put("photo", account.photo)
                 .put("icon", account.icon)
                 .put("color", account.color)
+                .put("customCover", account.customCover)
+                .put("currency", account.currency)
                 .put("owedToMe", account.owedToMe)
                 .put("goal", account.goal)
                 .put("sections", sections)
@@ -67,7 +69,16 @@ internal fun encodeBook(book: Book): String {
         )
     }
 
+    val trash = JSONArray()
+    book.trash.forEach { item ->
+        trash.put(JSONObject().put("whole",item.whole).put("removed",item.removed.toString())
+            .put("key",item.key).put("account", accounts.remove(book.accounts.size)))
+    }
     return JSONObject()
+        .put("trash",trash)
+        .put("intensity",book.intensity)
+        .put("language",book.language)
+        .put("defaultCurrency",book.defaultCurrency)
         .put("accounts", accounts)
         .put("grid", book.grid)
         .put("summary", book.summary)
@@ -89,6 +100,9 @@ internal fun encodeBook(book: Book): String {
 internal fun decodeBook(text: String): Book {
     val root = JSONObject(text)
     val arr = root.getJSONArray("accounts")
+    val active = arr.length()
+    val deleted = root.optJSONArray("trash") ?: JSONArray()
+    for (i in 0 until deleted.length()) arr.put(deleted.getJSONObject(i).getJSONObject("account"))
     val accounts = mutableListOf<Account>()
     for (i in 0 until arr.length()) {
         val o = arr.getJSONObject(i)
@@ -119,6 +133,8 @@ internal fun decodeBook(text: String): Book {
             photo = o.getString("photo"),
             icon = o.getInt("icon"),
             color = o.getInt("color"),
+            customCover = if (o.isNull("customCover")) null else o.getInt("customCover"),
+            currency = o.optString("currency", "MXN").also { require(it in currencies) },
             owedToMe = o.getBoolean("owedToMe"),
             goal = o.getLong("goal"),
             sections = sections,
@@ -129,8 +145,16 @@ internal fun decodeBook(text: String): Book {
         )
     }
 
+    val trash = (0 until deleted.length()).map { i ->
+        val node = deleted.getJSONObject(i)
+        Removed(accounts[active+i], node.getBoolean("whole"), LocalDate.parse(node.getString("removed")), node.getString("key"))
+    }
+    require(trash.map { it.key }.distinct().size == trash.size)
     return Book(
-        accounts = accounts,
+        accounts = accounts.take(active), trash = trash,
+        intensity = root.optInt("intensity",1).coerceIn(0,3),
+        language = root.optString("language","auto").also { require(it in listOf("auto","es","en")) },
+        defaultCurrency = root.optString("defaultCurrency","MXN").also { require(it in currencies) },
         grid = root.getBoolean("grid"),
         summary = root.getBoolean("summary"),
         photoColors = root.getBoolean("photoColors"),

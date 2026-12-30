@@ -12,8 +12,10 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "0.2.0"
-        ndk { abiFilters += "armeabi-v7a" }
+        versionName = "1.0.0"
+        val abi = providers.gradleProperty("abi").getOrElse("armeabi-v7a")
+        require(abi in setOf("armeabi-v7a", "arm64-v8a"))
+        ndk { abiFilters += abi }
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -33,6 +35,8 @@ android {
 }
 
 dependencies {
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.biometric:biometric:1.1.0")
     implementation(platform("androidx.compose:compose-bom:2024.12.01"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")

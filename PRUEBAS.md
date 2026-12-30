@@ -1,5 +1,18 @@
 # PRUEBAS
 
+## Actualización a Flow 1.0.0
+
+- [ ] Con datos ficticios en 0.2.0, exportar una copia y actualizar sin desinstalar. Confirmar MXN, metas, fotos y fechas.
+- [ ] Elegir inglés y volver a español. Verificar que los conceptos escritos por el usuario no cambien.
+- [ ] Crear un ahorro de 200 JPY y otro de 2.50 USD. Confirmar que Inicio separa los importes y nunca los suma.
+- [ ] Crear una sección con +, mantener pulsado para administrar y arrastrar. Renombrarla y revisar sus movimientos.
+- [ ] Eliminar un gasto desde ⋮, restaurarlo desde Ajustes → Papelera y comprobar que aparece una sola vez.
+- [ ] Duplicar una inversión sin movimientos. Comprobar que conserva secciones y arranca en cero.
+- [ ] Exportar un historial largo con acentos y comas en los conceptos; revisar las páginas PDF y columnas CSV.
+- [ ] Crear una copia con contraseña. Comprobar que una contraseña incorrecta no reemplaza cuentas y que la correcta recupera las fotos.
+- [ ] Activar bloqueo, salir y volver. Cancelar autenticación y comprobar que siguen ocultos los saldos. Desbloquear usando las credenciales del dispositivo.
+- [ ] Confirmar en un teléfono ARM de 32 bits los recorridos anteriores con datos ficticios.
+
 Checklist manual breve (sin marcar) para Mokai en Android 8+ (ARMv7, 32 bits). No se afirma que esté probado; sirve como guía de verificación manual.
 
 ## Inicio y navegación

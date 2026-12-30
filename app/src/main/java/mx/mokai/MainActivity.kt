@@ -2,7 +2,7 @@ package mx.mokai
 
 import android.app.Application
 import android.os.Bundle
-import androidx.activity.ComponentActivity
+import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -53,25 +53,33 @@ class Ledger(app: Application) : AndroidViewModel(app) {
                 runCatching {
                     val context = getApplication<Application>()
                     val book = loadBook(context)
-                    val photos = book.accounts.map { it.photo }.toSet()
+                    val cleaned = book.purge()
+                    if (cleaned != book) storeBook(context, cleaned)
+                    val photos = (cleaned.accounts + cleaned.trash.map { it.data }).map { it.photo }.toSet()
                     context.filesDir.listFiles()?.filter {
                         it.name.startsWith("cover_") && it.extension == "jpg" && it.absolutePath !in photos
                     }?.forEach { it.delete() }
-                    book
+                    cleaned
                 }
             }
-            restored.onSuccess { compactAmounts.value = it.compactMoney; data = it }.onFailure { failure = true }
+            restored.onSuccess { applyBook(it) }.onFailure { failure = true }
         }
     }
 
-    fun change(next: Book) {
+    private fun applyBook(next: Book) {
+        english.value = next.language == "en" || (next.language == "auto" && java.util.Locale.getDefault().language == "en")
         compactAmounts.value = next.compactMoney
         data = next
-        pending.trySend(next)
+    }
+
+    fun change(next: Book) {
+        val cleaned = next.purge()
+        applyBook(cleaned)
+        pending.trySend(cleaned)
     }
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : FragmentActivity() {
     private val ledger by viewModels<Ledger>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -96,18 +104,19 @@ class MainActivity : ComponentActivity() {
                     Surface(Modifier.fillMaxSize()) {
                         Box(contentAlignment = Alignment.Center) {
                             if (ledger.failure) Button(onClick = ledger::reload) {
-                                Text("No se pudo abrir tu información. Reintentar")
+                                Text(t("No se pudo abrir tu información. Reintentar", "Could not load your data. Retry"))
                             } else CircularProgressIndicator()
                         }
                     }
                 }
-            } else Mokai(book, dark, ledger.failure, ledger::change)
+            } else SecurityGate(this@MainActivity) { Mokai(book, dark, ledger.failure, ledger::change) }
         }
     }
 }
 
 val LocalBook = compositionLocalOf { Book() }
 val LocalRepeat = staticCompositionLocalOf<(Entry) -> Unit> { {} }
+val LocalExtra = staticCompositionLocalOf<(String) -> Unit> { {} }
 
 private data class Movement(val entry: Entry?, val negative: Boolean, val section: String,
     val seed: Entry? = null, val full: Boolean = entry != null)
@@ -118,6 +127,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
     var selected by remember { mutableStateOf<String?>(null) }
     var form by remember { mutableStateOf<Kind?>(null) }
     var transaction by remember { mutableStateOf<Movement?>(null) }
+    var extra by remember { mutableStateOf("") }
     val account = book.accounts.find { it.id == selected }
     val kind = form
     val entry = transaction
@@ -133,20 +143,20 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
         if (book.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
         host.currentSnackbarData?.dismiss()
         scope.launch {
-            val action = host.showSnackbar(message, if (undo) "Deshacer" else null, duration = SnackbarDuration.Short)
-            if (action == SnackbarResult.ActionPerformed && latest.accounts == next.accounts) {
-                change(latest.copy(accounts = book.accounts))
+            val action = host.showSnackbar(message, if (undo) t("Deshacer", "Undo") else null, duration = SnackbarDuration.Short)
+            if (action == SnackbarResult.ActionPerformed && latest.accounts == next.accounts && latest.trash == next.trash) {
+                change(latest.copy(accounts = book.accounts, trash = book.trash))
             }
         }
     }
     val open: (Account) -> Unit = { selected = it.id }
     val save: (Account) -> Unit = { updated ->
-        val next = book.copy(accounts = listOf(updated) + book.accounts.filterNot { it.id == updated.id })
-        val deleted = account != null && updated.entries.size < account.entries.size
+        val next = book.withAccount(updated)
+        val deleted = next.trash.size > book.trash.size
         when {
-            deleted -> commit(next, "Movimiento eliminado", true)
-            account != null && account.entries != updated.entries -> commit(next, "Movimiento guardado", true)
-            form != null -> commit(next, "Cuenta guardada", false)
+            deleted -> commit(next, t("Enviado a la papelera", "Moved to trash"), true)
+            account != null && account.entries != updated.entries -> commit(next, t("Movimiento guardado", "Transaction saved"), true)
+            form != null -> commit(next, t("Cuenta guardada", "Account saved"), false)
             else -> change(next)
         }
         selected = updated.id
@@ -165,12 +175,13 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
     val repeat: (Entry) -> Unit = remember { { item ->
         transaction = Movement(null, item.amount < 0, item.section, item)
     } }
-    CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat) {
+    val requestExtra: (String) -> Unit = remember { { extra = it } }
+    CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat, LocalExtra provides requestExtra) {
     MaterialTheme(colorScheme = mokaiColors(book, dark, accent)) {
         Scaffold(snackbarHost = { SnackbarHost(host) }, bottomBar = {
             if (root) NavigationBar {
-                NavigationBarItem(!settings, { settings = false }, { Icon(Icons.Rounded.Home, null) }, label = { Text("Inicio") })
-                NavigationBarItem(settings, { settings = true }, { Icon(Icons.Rounded.Settings, null) }, label = { Text("Ajustes") })
+                NavigationBarItem(!settings, { settings = false }, { Icon(Icons.Rounded.Home, null) }, label = { Text(t("Inicio", "Home")) })
+                NavigationBarItem(settings, { settings = true }, { Icon(Icons.Rounded.Settings, null) }, label = { Text(t("Ajustes", "Settings")) })
             }
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
@@ -179,9 +190,15 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
                     account != null && entry?.full == true -> MovementForm(account, entry.entry, entry.negative, entry.section, save, back, entry.seed)
                     account != null -> states.SaveableStateProvider(account.id) {
                         Detail(account, book.hidden, save, back, { form = account.kind }, {
-                        commit(book.copy(accounts = book.accounts.filterNot { it.id == account.id }), "Cuenta eliminada", true)
+                        commit(book.copy(accounts = book.accounts.filterNot { it.id == account.id },
+                            trash = listOf(Removed(account, true)) + book.trash), t("Cuenta eliminada", "Account deleted"), true)
                         selected = null
                         }) { item, negative, section -> transaction = Movement(item, negative, section) }
+                        if (extra.isNotEmpty()) ExtraDialog(extra, account, { copy ->
+                            commit(book.withAccount(copy), t("Copia creada", "Copy created"), false)
+                            extra = ""
+                            selected = copy.id
+                        }, { extra = "" })
                         if (entry != null) Quick(account, entry.negative, entry.section, entry.seed, save, { seed ->
                             transaction = entry.copy(seed = seed, section = seed.section, full = true)
                         }, back)
@@ -189,9 +206,9 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
                     settings -> states.SaveableStateProvider("settings") { Settings(book, change, open) }
                     else -> states.SaveableStateProvider("home") { Home(book, change, open) { form = it } }
                 }
-                if (failure) AlertDialog(onDismissRequest = {}, title = { Text("Cambios sin guardar") },
-                    text = { Text("Revisa el espacio disponible antes de cerrar Mokai.") },
-                    confirmButton = { TextButton(onClick = { change(book) }) { Text("Reintentar") } })
+                if (failure) AlertDialog(onDismissRequest = {}, title = { Text(t("Cambios sin guardar", "Unsaved changes")) },
+                    text = { Text(t("Revisa el espacio disponible antes de cerrar Mokai.", "Check your available storage before closing Mokai.")) },
+                    confirmButton = { TextButton(onClick = { change(book) }) { Text(t("Reintentar", "Retry")) } })
             }
         }
     }
