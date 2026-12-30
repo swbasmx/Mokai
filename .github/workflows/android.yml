@@ -4,7 +4,7 @@ on:
     branches: [main]
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   android:
     runs-on: ubuntu-latest
@@ -37,8 +37,10 @@ jobs:
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose Mokai.apk
           unzip -Z1 Mokai.apk | awk '/^lib\// && !/^lib\/armeabi-v7a\// {exit 1}'
           sha256sum Mokai.apk > Mokai.apk.sha256
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Mokai-arm32
-          path: Mokai.apk*
-          if-no-files-found: error
+      - name: Publicar APK en Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="v0.1.$GITHUB_RUN_NUMBER"
+          gh release create "$tag" Mokai.apk Mokai.apk.sha256 --target "$GITHUB_SHA" \
+            --title "Mokai $tag" --notes "Android 8+ · ARM de 32 bits · MXN. Instala Mokai.apk sin desinstalar la versión anterior."

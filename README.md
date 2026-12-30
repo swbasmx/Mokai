@@ -31,7 +31,7 @@ gradle testDebugUnitTest assembleDebug
 
 ## Distribución
 
-El APK de release firmado está disponible como artefacto **Mokai-arm32** en GitHub Actions, en la rama `main`, después de builds verdes.
+GitHub Actions publica **Mokai.apk** firmado y su suma SHA-256 en [Releases](https://github.com/swbasmx/Mokai/releases/latest) después de verificar cada compilación de `main`.
 
 ## Nota importante
 
