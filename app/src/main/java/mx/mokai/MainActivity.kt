@@ -152,6 +152,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
     var settings by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var form by remember { mutableStateOf<Kind?>(null) }
+    var homeEdit by remember { mutableStateOf<Account?>(null) }
     var transaction by remember { mutableStateOf<Movement?>(null) }
     var extra by remember { mutableStateOf("") }
     var review by remember { mutableStateOf<Pair<Account, List<String>>?>(null) }
@@ -159,6 +160,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
     val kind = form
     val entry = transaction
     val root = account == null && kind == null
+    val formAccount = homeEdit ?: account
     val accent = if (account != null && book.photoColors && account.photo.isNotBlank()) coverAccent(account) else null
     val states = rememberSaveableStateHolder()
     val host = remember { SnackbarHostState() }
@@ -187,6 +189,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
     val persist: (Account) -> Unit = { updated ->
         Drafts.saved(updated)
         val next = book.withAccount(updated)
+        val editingFromHome = homeEdit != null
         val deleted = next.trash.size > book.trash.size
         when {
             deleted -> commit(next, t("Enviado a la papelera", "Moved to trash"), true)
@@ -194,21 +197,26 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
             form != null -> commit(next, t("Cuenta guardada", "Account saved"), false)
             else -> change(next)
         }
-        selected = updated.id
+        selected = if (editingFromHome) null else updated.id
         form = null
+        homeEdit = null
         transaction = null
     }
     val save: (Account) -> Unit = { updated ->
-        if (account != null && account.historyOrder != updated.historyOrder) {
+        val original = homeEdit ?: account
+        if (original != null && original.historyOrder != updated.historyOrder) {
             change(book.copy(accounts = book.accounts.map { if (it.id == updated.id) updated else it }))
         } else if (review == null) {
-            val reasons = updated.reviewReasons(account)
+            val reasons = updated.reviewReasons(original)
             if (reasons.isEmpty()) persist(updated) else review = updated to reasons
         }
     }
     val back: () -> Unit = {
         when {
-            form != null -> form = null
+            form != null -> {
+                form = null
+                homeEdit = null
+            }
             transaction != null -> transaction = null
             selected != null -> selected = null
             else -> settings = false
@@ -223,6 +231,12 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
         selected = item.id
         transaction = Movement(null, negative, "")
     } }
+    val deleteAccount: (Account) -> Unit = { target ->
+        Drafts.deleted(context, target.id)
+        commit(book.removeAccount(target), t("Cuenta eliminada", "Account deleted"), true)
+        if (selected == target.id) selected = null
+        if (homeEdit?.id == target.id) homeEdit = null
+    }
     val motion = remember { CoverMotion() }
     CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat, LocalExtra provides requestExtra, LocalQuickAccount provides quickAccount, LocalCoverMotion provides motion) {
     MaterialTheme(colorScheme = mokaiColors(book, dark, accent)) {
@@ -234,14 +248,11 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
         }) { padding ->
             Box(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
                 when {
-                    kind != null -> AccountForm(kind, account, save, back)
+                    kind != null -> AccountForm(kind, formAccount, save, back)
                     account != null && entry?.full == true -> MovementForm(account, entry.entry, entry.negative, entry.section, save, back, entry.seed)
                     account != null -> states.SaveableStateProvider(account.id) {
                         Detail(account, book.hidden, save, back, { form = account.kind }, {
-                        Drafts.deleted(context, account.id)
-                        commit(book.copy(accounts = book.accounts.filterNot { it.id == account.id },
-                            trash = listOf(Removed(account, true)) + book.trash), t("Cuenta eliminada", "Account deleted"), true)
-                        selected = null
+                            deleteAccount(account)
                         }) { item, negative, section -> transaction = Movement(item, negative, section) }
                         if (extra.isNotEmpty()) ExtraDialog(extra, account, { copy ->
                             commit(book.withAccount(copy), t("Copia creada", "Copy created"), false)
@@ -253,7 +264,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: 
                         }, back)
                     }
                     settings -> states.SaveableStateProvider("settings") { Settings(book, change, open) }
-                    else -> states.SaveableStateProvider("home") { Home(book, change, open) { form = it } }
+                    else -> states.SaveableStateProvider("home") { Home(book, change, open, { form = it }, { homeEdit = it; form = it.kind }, deleteAccount) }
                 }
                 review?.let { pending ->
                     AlertDialog(onDismissRequest = { review = null },

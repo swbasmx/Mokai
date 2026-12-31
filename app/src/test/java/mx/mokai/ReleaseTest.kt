@@ -39,6 +39,20 @@ class ReleaseTest {
         assertEquals("USD 12.00", money(1200, false, "USD"))
     }
 
+    @Test fun editingThenRestoringAccountPreservesIdentityAndHistory() {
+        val original = Account(Kind.PROJECT, "Cafetería", sections = listOf("Renta"),
+            entries = listOf(Entry(200000, "Renta", section = "Renta")), historyOrder = 2)
+        val other = Account(Kind.SAVING, "Moto", currency = "USD")
+        val edited = original.copy(name = "Cafetería Norte", note = "Sucursal 1")
+        val updated = Book(listOf(other, original)).withAccount(edited)
+        assertEquals(2, updated.accounts.size)
+        assertEquals(edited, updated.accounts.single { it.id == original.id })
+        val deleted = updated.removeAccount(edited)
+        assertEquals(listOf(other), deleted.accounts)
+        val reopened = decodeBook(encodeBook(deleted))
+        assertEquals(updated, reopened.restore(reopened.trash.single()))
+    }
+
     @Test fun restoringSectionKeepsSubsequentMovements() {
         val a = Account(Kind.PROJECT,"Cerdos", sections=listOf("Alimento"), entries=listOf(Entry(200,"Maíz",section="Alimento")))
         val empty = a.copy(entries = emptyList(), sections = emptyList())

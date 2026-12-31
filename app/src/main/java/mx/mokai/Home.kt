@@ -27,6 +27,8 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.GridView
@@ -39,6 +41,7 @@ import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.ViewList
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -201,7 +204,7 @@ private fun comparatorOf(book: Book): Comparator<Account> {
 }
 
 @Composable
-fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (Kind) -> Unit) {
+fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (Kind) -> Unit, edit: (Account) -> Unit = { open(it) }, delete: (Account) -> Unit = {}) {
     var query by rememberSaveable { mutableStateOf("") }
     var showSearch by rememberSaveable { mutableStateOf(false) }
     var filterIndex by rememberSaveable { mutableStateOf(0) }
@@ -280,7 +283,7 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
                     key = { it.id },
                     span = { GridItemSpan(if (book.grid) 1 else maxLineSpan) }
                 ) { account ->
-                    HomeAccount(account,book) { open(account) }
+                    HomeAccount(account, book, edit, delete) { open(account) }
                 }
             }
         }
@@ -692,8 +695,9 @@ private fun EmptyState(hasAccounts: Boolean, onClear: () -> Unit) {
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun HomeAccount(account: Account, book: Book, onOpen: () -> Unit) {
+private fun HomeAccount(account: Account, book: Book, onEdit: (Account) -> Unit, onDelete: (Account) -> Unit, onOpen: () -> Unit) {
     var expanded by remember(account.id) { mutableStateOf(false) }
+    var confirmDelete by remember(account.id) { mutableStateOf(false) }
     val quick = LocalQuickAccount.current
     val label = t("Acciones rápidas", "Quick actions")
     val motion = LocalCoverMotion.current
@@ -718,10 +722,35 @@ private fun HomeAccount(account: Account, book: Book, onOpen: () -> Unit) {
                         account.owedToMe -> t("Cobrar", "Collect")
                         else -> t("Abonar", "Pay")
                     })
-                },enabled = account.balance > 0, onClick = { expanded = false; quick(account,true) })
-                DropdownMenuItem(text = { Text(movementTitle(account,false,"")) }, onClick = { expanded = false; quick(account,false) })
+                }, enabled = account.balance > 0, leadingIcon = {
+                    Icon(if (account.kind == Kind.SAVING) Icons.Rounded.Savings else Icons.Rounded.CreditCard, contentDescription = null)
+                }, onClick = { expanded = false; quick(account,true) })
+                DropdownMenuItem(text = { Text(movementTitle(account,false,"")) }, leadingIcon = {
+                    Icon(Icons.Rounded.Add, contentDescription = null)
+                }, onClick = { expanded = false; quick(account,false) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                DropdownMenuItem(text = { Text(t("Editar cuenta", "Edit account")) }, leadingIcon = {
+                    Icon(Icons.Rounded.Edit, contentDescription = null)
+                }, onClick = { expanded = false; onEdit(account) })
+                DropdownMenuItem(text = { Text(t("Eliminar cuenta", "Delete account"), color = MaterialTheme.colorScheme.error) }, leadingIcon = {
+                    Icon(Icons.Rounded.Delete, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                }, onClick = { expanded = false; confirmDelete = true })
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text(t("¿Eliminar cuenta?", "Delete account?")) },
+            text = { Text(t("«${account.name}» se moverá a la papelera por 30 días.", "\"${account.name}\" will be moved to the trash for 30 days.")) },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text(t("Cancelar", "Cancel")) } },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDelete(account)
+                }) { Text(t("Eliminar", "Delete"), color = MaterialTheme.colorScheme.error) }
+            }
+        )
     }
 }
 

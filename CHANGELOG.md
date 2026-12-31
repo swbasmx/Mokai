@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.3.0
+
+- Menú **⋮** por cuenta en Inicio para editar o eliminar.
+- Iconos de app expandibles en Ajustes.
+- Pantalla **Acerca de** renovada.
+- Nuevo paquete APK para **arm64-v8a** (64 bits), manteniendo **armeabi-v7a** (32 bits).
+
 ## 1.2.0
 
 - Historial por cuenta ordenado con movimientos recientes primero, incluso en el mismo día.

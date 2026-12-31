@@ -3,21 +3,26 @@ package mx.mokai
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -33,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
@@ -154,7 +161,10 @@ fun applyLauncherIcon(context: Context, selected: LauncherIconOption) {
 fun LauncherIconSettings() {
     val context = LocalContext.current
     var selected by remember { mutableStateOf(currentLauncherIcon(context)) }
+    var expanded by remember { mutableStateOf(false) }
+    var applyError by remember { mutableStateOf<String?>(null) }
     val shape = RoundedCornerShape(16.dp)
+    val headerState = if (expanded) t("Expandido", "Expanded") else t("Contraído", "Collapsed")
 
     Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Text(
@@ -173,58 +183,137 @@ fun LauncherIconSettings() {
         )
         Spacer(Modifier.height(12.dp))
 
-        val options = LauncherIconOption.entries.toList()
-        // Show as rows of 3 for a compact preview.
-        options.chunked(3).forEach { rowItems ->
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                rowItems.forEach { option ->
-                    val isSelected = option == selected
-                    val borderColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-                    Surface(
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = shape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            tonalElevation = 0.dp
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .clickable(role = Role.Button) { expanded = !expanded }
+                        .semantics { stateDescription = headerState }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(shape)
-                            .border(if (isSelected) 2.dp else 1.dp, borderColor, shape)
-                            .clickable(role = Role.RadioButton) {
-                                selected = option
-                                applyLauncherIcon(context, option)
-                            },
-                        shape = shape,
-                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Column(
-                            modifier = Modifier.padding(10.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Box(
-                                modifier = Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)),
-                                contentAlignment = Alignment.Center
+                        Image(
+                            painter = painterResource(id = selected.previewBg),
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Image(
+                            painter = painterResource(id = selected.previewFg),
+                            contentDescription = selected.label(),
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = t("Icono del lanzador", "Launcher icon"),
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = selected.label(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) t("Contraer", "Collapse") else t("Expandir", "Expand"),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                AnimatedVisibility(
+                    visible = expanded,
+                    enter = expandVertically(),
+                    exit = shrinkVertically()
+                ) {
+                    Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) {
+                        applyError?.let { message ->
+                            Text(
+                                text = message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        LauncherIconOption.entries.forEach { option ->
+                            val isSelected = option == selected
+                            val optionShape = RoundedCornerShape(12.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(optionShape)
+                                    .clickable(role = Role.RadioButton) {
+                                        if (option == selected) {
+                                            expanded = false
+                                            applyError = null
+                                            return@clickable
+                                        }
+                                        runCatching { applyLauncherIcon(context, option) }
+                                            .onSuccess {
+                                                selected = option
+                                                applyError = null
+                                                expanded = false
+                                            }
+                                            .onFailure {
+                                                applyError = t(
+                                                    "No se pudo cambiar el icono. Intenta de nuevo.",
+                                                    "Couldn't change the icon. Try again."
+                                                )
+                                            }
+                                    }
+                                    .semantics { stateDescription = if (isSelected) t("Seleccionado", "Selected") else t("No seleccionado", "Not selected") }
+                                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    painter = painterResource(id = option.previewBg),
-                                    contentDescription = null,
-                                    modifier = Modifier.matchParentSize()
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = option.previewBg),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Image(
+                                        painter = painterResource(id = option.previewFg),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = option.label(),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.weight(1f)
                                 )
-                                Image(
-                                    painter = painterResource(id = option.previewFg),
-                                    contentDescription = option.label(),
-                                    modifier = Modifier.matchParentSize()
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = null
                                 )
                             }
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                text = option.label(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            RadioButton(selected = isSelected, onClick = null)
                         }
                     }
                 }
-                repeat(3 - rowItems.size) { Spacer(Modifier.weight(1f)) }
             }
-            Spacer(Modifier.height(10.dp))
         }
     }
 }

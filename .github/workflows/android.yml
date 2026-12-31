@@ -22,7 +22,7 @@ jobs:
           gradle-version: '8.9'
       - name: Pruebas y análisis Android
         run: gradle testDebugUnitTest lintDebug -Pabi=armeabi-v7a
-      - name: Compilar y verificar ARM32
+      - name: Compilar y verificar ARM de 32 y 64 bits
         env:
           SIGNING_STORE: ${{ secrets.SIGNING_STORE }}
           SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
@@ -31,17 +31,19 @@ jobs:
           trap 'rm -f "$RUNNER_TEMP/mokai.p12"' EXIT
           echo "$SIGNING_STORE" | base64 -d > "$RUNNER_TEMP/mokai.p12"
           unset SIGNING_STORE
-          gradle assembleRelease -Pabi=armeabi-v7a
-          apk="Mokai-armeabi-v7a.apk"
-          cp app/build/outputs/apk/release/app-release.apk "$apk"
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
-          grep -Fq 'certificate SHA-256 digest: c43889fb739f144343560d1701b2493836f577124cf123ac6c9f67f2d09a3afd' "$RUNNER_TEMP/cert.txt"
-          unzip -Z1 "$apk" | awk -F/ '$1=="lib" {seen=1; if ($2!="armeabi-v7a") bad=1} END {exit (bad || !seen)}'
-          sha256sum "$apk" > SHA256SUMS.txt
+          for abi in armeabi-v7a arm64-v8a; do
+            gradle assembleRelease -Pabi="$abi"
+            apk="Mokai-$abi.apk"
+            cp app/build/outputs/apk/release/app-release.apk "$apk"
+            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$apk" | tee "$RUNNER_TEMP/cert.txt"
+            grep -Fq 'certificate SHA-256 digest: c43889fb739f144343560d1701b2493836f577124cf123ac6c9f67f2d09a3afd' "$RUNNER_TEMP/cert.txt"
+            unzip -Z1 "$apk" | awk -F/ -v abi="$abi" '$1=="lib" {seen=1; if ($2!=abi) bad=1} END {exit (bad || !seen)}'
+          done
+          sha256sum Mokai-armeabi-v7a.apk Mokai-arm64-v8a.apk > SHA256SUMS.txt
       - name: Publicar APK en Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="v$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)"
-          gh release create "$tag" Mokai-armeabi-v7a.apk SHA256SUMS.txt --target "$GITHUB_SHA" \
-            --title "Mokai $tag · Flow" --notes "Android 8+ · Español / English · ARM de 32 bits (armeabi-v7a). Instala sobre la versión anterior. Consulta CHANGELOG.md para las novedades."
+          gh release create "$tag" Mokai-armeabi-v7a.apk Mokai-arm64-v8a.apk SHA256SUMS.txt --target "$GITHUB_SHA" \
+            --title "Mokai $tag · Flow" --notes "Android 8+ · Español / English · ARM32 (armeabi-v7a) y ARM64 (arm64-v8a). Instala sobre la versión anterior. [Novedades](https://github.com/swbasmx/Mokai/blob/$tag/CHANGELOG.md)"

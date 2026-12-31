@@ -15,6 +15,11 @@ data class Removed(val data: Account, val whole: Boolean, val removed: LocalDate
 
 fun Book.purge(today: LocalDate = LocalDate.now()) = copy(trash = trash.filter { it.removed > today.minusDays(30) })
 
+fun Book.removeAccount(account: Account): Book {
+    val current = accounts.firstOrNull { it.id == account.id } ?: return this
+    return copy(accounts = accounts.filterNot { it.id == current.id }, trash = listOf(Removed(current, true)) + trash)
+}
+
 fun Book.withAccount(a: Account): Book {
     val old = accounts.find { it.id == a.id }
     val updated = copy(accounts = listOf(a) + accounts.filterNot { it.id == a.id })
