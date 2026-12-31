@@ -1,5 +1,19 @@
 # PRUEBAS
 
+## Rediseño 1.1.0
+
+- [ ] Actualizar desde 1.0.0 sin desinstalar. Conservar cuentas, movimientos, fotos, monedas y ajustes.
+- [ ] En deuda, ahorro con meta y proyecto, comprobar que ya no hay recuadro «Debo» ni barra horizontal.
+- [ ] Deuda con $3,500 abonados de $7,000: la portada muestra un anillo al 50 % y la cabecera «Pendiente de pago».
+- [ ] Ahorro de $9,000 con meta de $20,000: anillo al 45 %; ahorro libre sin anillo. Proyecto sin anillo.
+- [ ] Circular, redondeada y rectangular: el anillo respeta la forma, no recorta la foto y se ve legible en tema claro y oscuro.
+- [ ] Acciones circulares: Abonar/Cargo/Liquidar, Depositar/Retirar, Gasto/Estadísticas. Registrar cada operación y comprobar que Liquidar pide confirmación.
+- [ ] Al desplazar el historial, el encabezado muestra miniatura, nombre y saldo; aparece el botón flotante con la acción principal y desaparece al volver arriba.
+- [ ] El icono de lupa abre búsqueda en la barra superior; probar texto, limpiar, cerrar, filtros Hoy/Semana/Mes y regresar con el botón del sistema.
+- [ ] En proyecto, abrir administrar secciones desde el menú ⋮; el carrusel solo muestra secciones y +. Probar pulsación larga, reordenar, renombrar y eliminar.
+- [ ] Elegir densidad Compacta, Normal y Amplia en Ajustes → Apariencia y reabrir la app: la preferencia permanece.
+- [ ] Comprobar en inglés todos los textos nuevos y la precisión monetaria de una cuenta USD o JPY.
+
 ## Actualización a Flow 1.0.0
 
 - [ ] Con datos ficticios en 0.2.0, exportar una copia y actualizar sin desinstalar. Confirmar MXN, metas, fotos y fechas.

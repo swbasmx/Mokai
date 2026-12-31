@@ -9,6 +9,9 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas as ComposeCanvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -59,6 +63,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -72,7 +77,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -81,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.palette.graphics.Palette
@@ -229,24 +244,107 @@ fun Cover(account: Account, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun DetailCover(account: Account) {
-    val size = when (LocalBook.current.coverSize) {
-        0 -> 130.dp
-        2 -> 222.dp
-        else -> 184.dp
+fun DetailCover(account: Account, progress: Float? = null, progressLabel: String? = null) {
+    val book = LocalBook.current
+    val side = when (book.coverSize) {
+        0 -> 118.dp
+        2 -> 186.dp
+        else -> when (book.density) {
+            0 -> 118.dp
+            2 -> 170.dp
+            else -> 150.dp
+        }
+    }
+    val outerModifier = if (book.coverShape == 2) {
+        Modifier.width(side * 1.45f).height(side)
+    } else {
+        Modifier.size(side)
     }
     var open by remember { mutableStateOf(false) }
-    val shapeModifier = if (LocalBook.current.coverShape == 2) {
-        Modifier.width(size * 1.45f).aspectRatio(1.45f)
+    val description = if (progressLabel != null) {
+        t(
+            "Ampliar foto de ${account.name} · $progressLabel",
+            "Enlarge photo of ${account.name} · $progressLabel"
+        )
     } else {
-        Modifier.size(size)
+        t("Ampliar foto de ${account.name}", "Enlarge photo of ${account.name}")
     }
-    Cover(
-        account = account,
-        modifier = shapeModifier
-            .semantics { contentDescription = t("Ampliar foto de ${account.name}", "Enlarge photo of ${account.name}") }
-            .clickable { open = true }
-    )
+
+    Box(
+        modifier = outerModifier
+            .semantics { contentDescription = description }
+            .clickable { open = true },
+        contentAlignment = Alignment.Center
+    ) {
+        if (progress == null) {
+            Cover(account = account, modifier = Modifier.fillMaxSize())
+        } else {
+            val animated by animateFloatAsState(
+                progress.coerceIn(0f, 1f),
+                tween(350),
+                label = "coverProgress"
+            )
+            val trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+            val activeColor = MaterialTheme.colorScheme.primary
+            ComposeCanvas(modifier = Modifier.matchParentSize()) {
+                val stroke = 5.dp.toPx()
+                val inset = stroke / 2f
+                val left = inset
+                val top = inset
+                val right = size.width - inset
+                val bottom = size.height - inset
+                val rectWidth = right - left
+                val rectHeight = bottom - top
+                val minSide = minOf(size.width, size.height)
+                val radius = when (book.coverShape) {
+                    1 -> minOf(rectWidth, rectHeight) / 2f
+                    0 -> minSide * 0.28f
+                    else -> minSide * 0.23f
+                }.coerceAtMost(minOf(rectWidth, rectHeight) / 2f)
+                val corner = CornerRadius(radius)
+                drawRoundRect(
+                    color = trackColor,
+                    topLeft = Offset(left, top),
+                    size = Size(rectWidth, rectHeight),
+                    cornerRadius = corner,
+                    style = Stroke(width = stroke)
+                )
+                if (animated > 0f) {
+                    val path = Path().apply {
+                        addRoundRect(RoundRect(Rect(left, top, right, bottom), corner))
+                    }
+                    val measure = PathMeasure()
+                    measure.setPath(path, false)
+                    val partial = Path()
+                    measure.getSegment(0f, measure.length * animated, partial, true)
+                    drawPath(
+                        path = partial,
+                        color = activeColor,
+                        style = Stroke(width = stroke, cap = StrokeCap.Round)
+                    )
+                }
+            }
+            Cover(
+                account = account,
+                modifier = Modifier.fillMaxSize().padding(9.dp)
+            )
+            if (progressLabel != null) {
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary
+                ) {
+                    Text(
+                        text = progressLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+    }
     if (open) {
         Dialog(onDismissRequest = { open = false }) {
             val dialogModifier = if (LocalBook.current.coverShape == 2) {

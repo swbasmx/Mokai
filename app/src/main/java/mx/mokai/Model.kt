@@ -68,8 +68,18 @@ data class Book(
     val language: String = "auto",
     val defaultCurrency: String = "MXN",
     val intensity: Int = 1,
+    val density: Int = 1,
     val trash: List<Removed> = emptyList()
 )
+
+fun Account.progressFraction(): Float? = when (kind) {
+    Kind.DEBT -> {
+        val paid = entries.filter { it.amount < 0 }.sumOf { -it.amount }
+        if (total > 0L) (paid.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
+    }
+    Kind.SAVING -> if (goal > 0L) (balance.coerceAtLeast(0L).toDouble() / goal).coerceIn(0.0, 1.0).toFloat() else null
+    Kind.PROJECT -> null
+}
 
 fun movementTitle(account: Account, negative: Boolean, section: String): String = when(account.kind) {
     Kind.PROJECT -> section.trim().ifEmpty { t("Gasto", "Expense") }

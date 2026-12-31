@@ -10,6 +10,25 @@ import org.junit.rules.TemporaryFolder
 class ReleaseTest {
     @get:Rule val tmp = TemporaryFolder()
 
+    @Test fun coverProgressNeverExceedsGoal() {
+        val debt = Account(Kind.DEBT, "Deuda", entries = listOf(Entry(700000, "Deuda"), Entry(-350000, "Abono")))
+        assertEquals(0.5f, debt.progressFraction()!!, 0.0001f)
+        assertEquals(null, Account(Kind.DEBT, "Vacía").progressFraction())
+        assertEquals(0.45f, Account(Kind.SAVING, "Moto", goal = 2000000, entries = listOf(Entry(900000, "Ahorro"))).progressFraction()!!, 0.0001f)
+        assertEquals(null, Account(Kind.SAVING, "Libre").progressFraction())
+        assertEquals(null, Account(Kind.PROJECT, "Cerdos").progressFraction())
+        assertEquals(1f, Account(Kind.SAVING, "Meta", goal = 100, entries = listOf(Entry(300, "Más"))).progressFraction()!!)
+    }
+
+    @Test fun densityDefaultsForOlderFilesAndPersists() {
+        val legacy = """{"accounts":[],"grid":false,"summary":true,"photoColors":true,"hidden":false,"theme":0}"""
+        assertEquals(1, decodeBook(legacy).density)
+        for (density in 0..2) {
+            val book = Book(density = density)
+            assertEquals(book, decodeBook(encodeBook(book)))
+        }
+    }
+
     @Test fun perCurrencyPrecision() {
         assertEquals(12L, parseMoney("12", "JPY"))
         assertNull(parseMoney("12.10", "JPY"))

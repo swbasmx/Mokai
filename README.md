@@ -12,7 +12,8 @@ App Android nativa para llevar finanzas personales de forma local, clara y priva
 
 - **Cuentas locales** para organizar deudas, inversión y ahorro.
 - **Una moneda por cuenta**, sin conversión automática.
-- **Movimientos y metas** con historial, filtros y resumen.
+- **Movimientos y metas** con historial, filtros y resumen; progreso integrado en la portada.
+- **Búsqueda desde la barra superior** y acciones circulares compactas.
 - **Papelera** con purga al abrir después de 30 días.
 - **Exportación** a PDF y CSV.
 - **Bloqueo optativo** para proteger el acceso.
@@ -21,7 +22,7 @@ App Android nativa para llevar finanzas personales de forma local, clara y priva
 
 ## Descarga
 
-Versión **1.0.0**. Requiere **Android 8+**.
+Versión **1.1.0**. Requiere **Android 8+**.
 
 - [Mokai-armeabi-v7a.apk](https://github.com/swbasmx/Mokai/releases/latest/download/Mokai-armeabi-v7a.apk)
 

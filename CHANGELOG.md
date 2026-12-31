@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+
+- Rediseño de detalle para aprovechar el espacio vertical.
+- Progreso circular alrededor de la portada en deudas y metas de ahorro.
+- Acciones circulares compactas; búsqueda desplegable desde la barra superior.
+- Encabezado adaptativo con miniatura, nombre y saldo al desplazarse, más botón flotante contextual.
+- Panel de ahorros sin barra ni porcentaje duplicados y carrusel de inversiones sin botón de administración superpuesto.
+- Nueva opción de densidad de interfaz (Compacta, Normal, Amplia).
+
 ## 1.0.0
 
 - Versión estable inicial para publicación.

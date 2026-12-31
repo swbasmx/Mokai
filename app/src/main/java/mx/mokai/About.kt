@@ -135,7 +135,7 @@ fun AboutSettings() {
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "1.0.0 · swbasmx",
+                        text = "1.1.0 · swbasmx",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

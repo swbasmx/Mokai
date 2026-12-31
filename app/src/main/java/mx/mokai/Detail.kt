@@ -2,15 +2,17 @@
 
 package mx.mokai
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,7 +24,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.rounded.Add
@@ -37,19 +38,18 @@ import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Unarchive
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -64,14 +64,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
+import java.time.YearMonth
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -123,21 +124,44 @@ fun Detail(
 
     var section by rememberSaveable(account.id) { mutableStateOf("") }
     var query by rememberSaveable(account.id) { mutableStateOf("") }
+    var searching by rememberSaveable(account.id) { mutableStateOf(false) }
+    var period by rememberSaveable(account.id) { mutableStateOf(0) }
+    var manageSections by rememberSaveable(account.id) { mutableStateOf(false) }
+    var confirmSettle by remember { mutableStateOf(false) }
+    val extraRequest = LocalExtra.current
+
+    BackHandler(enabled = searching) {
+        searching = false
+        query = ""
+        period = 0
+    }
 
     val activeSection = if (account.kind == Kind.PROJECT && section in account.sections) section else ""
-    val moveSection = if (account.kind == Kind.PROJECT) activeSection else ""
     val q = query.trim()
 
-    val filtered = remember(account.entries, activeSection, q, hidden) {
+    val filtered = remember(account.entries, activeSection, period, q, hidden) {
         val bySection = if (activeSection.isEmpty()) {
             account.entries
         } else {
             account.entries.filter { it.section == activeSection }
         }
-        val searched = if (q.isEmpty()) {
+        val today = LocalDate.now()
+        val byPeriod = if (period == 0) {
             bySection
         } else {
             bySection.filter { entry ->
+                when (period) {
+                    1 -> entry.date == today
+                    2 -> !entry.date.isBefore(today.minusDays(6)) && !entry.date.isAfter(today)
+                    3 -> YearMonth.from(entry.date) == YearMonth.from(today) && !entry.date.isAfter(today)
+                    else -> true
+                }
+            }
+        }
+        val searched = if (q.isEmpty()) {
+            byPeriod
+        } else {
+            byPeriod.filter { entry ->
                 val unsigned = money(abs(entry.amount), false, account.currency)
                 entry.title.contains(q, ignoreCase = true) ||
                     entry.section.contains(q, ignoreCase = true) ||
@@ -163,142 +187,265 @@ fun Detail(
         if (activeSection.isEmpty()) account.entries.size else account.entries.count { it.section == activeSection }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surface)
-    ) {
-        DetailTopBar(
-            account = account,
-            collapse = collapse,
-            onBack = back,
-            onEdit = edit,
-            onSave = save,
-            onDelete = delete
-        )
+    val paid = remember(account.entries) {
+        account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
+    }
+    val (progress, progressLabel) = when (account.kind) {
+        Kind.DEBT -> if (account.total > 0L) {
+            val ratio = (paid.toDouble() / account.total).coerceIn(0.0, 1.0)
+            ratio.toFloat() to "${(ratio * 100).roundToInt().coerceIn(0, 100)}%"
+        } else {
+            null to null
+        }
+        Kind.SAVING -> if (account.goal > 0L) {
+            val ratio = (account.balance.coerceAtLeast(0L).toDouble() / account.goal).coerceIn(0.0, 1.0)
+            ratio.toFloat() to "${(ratio * 100).roundToInt().coerceIn(0, 100)}%"
+        } else {
+            null to null
+        }
+        Kind.PROJECT -> null to null
+    }
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 32.dp)
+    val horizontalPad = when (LocalBook.current.density) {
+        0 -> 12.dp
+        2 -> 20.dp
+        else -> 16.dp
+    }
+    val actionsVisible by remember(listState) {
+        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "actions" } }
+    }
+
+    Box(Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.surface)
         ) {
-            item(key = "cover") {
-                Box(Modifier.fillMaxWidth().padding(16.dp).graphicsLayer {
-                    scaleX = 1f - collapse * .18f
-                    scaleY = scaleX
-                    alpha = 1f - collapse
-                }, contentAlignment = Alignment.Center) { DetailCover(account) }
-            }
-
-            item(key = "info") {
-                AccountHeader(account, hidden)
-            }
-
-            when (account.kind) {
-                Kind.DEBT -> item(key = "progress") {
-                    DebtProgress(account, hidden, onSettle = save)
+            DetailTopBar(
+                account = account,
+                hidden = hidden,
+                collapse = collapse,
+                searching = searching,
+                query = query,
+                onQueryChange = { query = it },
+                onSearchStart = { searching = true },
+                onSearchClose = {
+                    searching = false
+                    query = ""
+                    period = 0
+                },
+                onBack = back,
+                onEdit = edit,
+                onSave = save,
+                onDelete = delete,
+                onManageSections = {
+                    manageSections = true
                 }
-                Kind.SAVING -> item(key = "progress") {
-                    SavingProgress(account, hidden)
+            )
+
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 96.dp)
+            ) {
+                item(key = "cover") {
+                    Box(Modifier.fillMaxWidth().padding(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = 0.dp).graphicsLayer {
+                        scaleX = 1f - collapse * .18f
+                        scaleY = scaleX
+                        alpha = 1f - collapse
+                    }, contentAlignment = Alignment.Center) {
+                        DetailCover(account, progress, progressLabel)
+                    }
                 }
-                Kind.PROJECT -> Unit
-            }
 
-            item(key = "actions") {
-                AccountActions(account, moveSection, movement)
-            }
+                item(key = "info") {
+                    AccountHeader(account, hidden)
+                }
 
-            if (account.kind == Kind.PROJECT) {
-                stickyHeader(key = "sections") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.surface)
-                    ) {
-                        ProjectChips(
-                            account = account,
-                            selected = activeSection,
-                            select = { section = it },
-                            save = save
-                        )
-                        Row(
+                item(key = "actions") {
+                    QuickActions(
+                        account = account,
+                        section = activeSection,
+                        onMovement = { negative, sec -> movement(null, negative, sec) },
+                        onSettle = { confirmSettle = true },
+                        onStats = { extraRequest("stats") }
+                    )
+                }
+
+                if (account.kind == Kind.PROJECT) {
+                    stickyHeader(key = "sections") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 20.dp, end = 20.dp, bottom = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .background(MaterialTheme.colorScheme.surface)
                         ) {
-                            Text(
-                                text = "${if (activeSection.isEmpty()) t("Todas", "All") else activeSection} · $sectionCount ${if (sectionCount == 1) t("movimiento", "movement") else t("movimientos", "movements")}",
-                                modifier = Modifier.weight(1f),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                            ProjectChips(
+                                account = account,
+                                selected = activeSection,
+                                select = { section = it },
+                                save = save,
+                                manage = manageSections,
+                                onManageChange = { manageSections = it }
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = money(subtotal, hidden, account.currency),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = horizontalPad + 4.dp, end = horizontalPad + 4.dp, bottom = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${if (activeSection.isEmpty()) t("Todas", "All") else activeSection} · $sectionCount ${if (sectionCount == 1) t("movimiento", "movement") else t("movimientos", "movements")}",
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Text(
+                                    text = money(subtotal, hidden, account.currency),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item(key = "historyHeader") {
+                    HistoryHeader(
+                        searching = searching,
+                        period = period,
+                        onPeriod = { period = it },
+                        count = if (account.entries.isEmpty()) null else filtered.size
+                    )
+                }
+
+                if (filtered.isEmpty()) {
+                    item(key = "empty") {
+                        HistoryEmpty(
+                            noEntries = account.entries.isEmpty(),
+                            section = activeSection,
+                            query = q,
+                            onClearSection = { section = "" },
+                            onClearSearch = { query = ""; period = 0 }
+                        )
+                    }
+                } else {
+                    grouped.forEach { (month, entries) ->
+                        item(key = "month-${month.year}-${month.monthValue}") {
+                            MonthHeader(month.year, month.monthValue)
+                        }
+                        items(items = entries, key = { it.id }) { entry ->
+                            EntryCard(
+                                entry = entry,
+                                hidden = hidden,
+                                account = account,
+                                save = save,
+                                onClick = { movement(entry, entry.amount < 0, entry.section) },
+                                onRepeat = { repeat(entry) }
                             )
                         }
                     }
                 }
             }
+        }
 
-            item(key = "historyHeader") {
-                HistoryHeader(
-                    query = query,
-                    onQuery = { query = it },
-                    showSearch = account.entries.isNotEmpty(),
-                    count = if (account.entries.isEmpty()) null else filtered.size
+        if (!actionsVisible && !searching) {
+            FloatingActionButton(
+                onClick = {
+                    when (account.kind) {
+                        Kind.DEBT -> movement(null, true, "")
+                        Kind.SAVING -> movement(null, false, "")
+                        Kind.PROJECT -> movement(null, false, activeSection)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(20.dp)
+            ) {
+                Icon(
+                    imageVector = if (account.kind == Kind.DEBT) Icons.Rounded.ArrowDownward else Icons.Rounded.Add,
+                    contentDescription = when (account.kind) {
+                        Kind.DEBT -> if (account.owedToMe) t("Cobrar", "Collect") else t("Abonar", "Pay")
+                        Kind.SAVING -> t("Depositar", "Deposit")
+                        Kind.PROJECT -> t("Gasto", "Expense")
+                    }
                 )
-            }
-
-            if (filtered.isEmpty()) {
-                item(key = "empty") {
-                    HistoryEmpty(
-                        noEntries = account.entries.isEmpty(),
-                        section = activeSection,
-                        query = q,
-                        onClearSection = { section = "" },
-                        onClearSearch = { query = "" }
-                    )
-                }
-            } else {
-                grouped.forEach { (month, entries) ->
-                    item(key = "month-${month.year}-${month.monthValue}") {
-                        MonthHeader(month.year, month.monthValue)
-                    }
-                    items(items = entries, key = { it.id }) { entry ->
-                        EntryCard(
-                            entry = entry,
-                            hidden = hidden,
-                            account = account,
-                            save = save,
-                            onClick = { movement(entry, entry.amount < 0, entry.section) },
-                            onRepeat = { repeat(entry) }
-                        )
-                    }
-                }
             }
         }
     }
 
+    if (confirmSettle && account.kind == Kind.DEBT && account.balance > 0L) {
+        val amount = account.balance
+        AlertDialog(
+            onDismissRequest = { confirmSettle = false },
+            title = { Text(t("¿Liquidar cuenta?", "Settle account?")) },
+            text = {
+                Text(
+                    t(
+                        "Se registrará un movimiento de ${money(amount, hidden, account.currency)} para saldar «${account.name}».",
+                        "A payment of ${money(amount, hidden, account.currency)} will settle “${account.name}”."
+                    )
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmSettle = false
+                        if (account.kind == Kind.DEBT && account.balance > 0L) {
+                            val today = LocalDate.now()
+                            val date = if (today.isBefore(account.date)) account.date else today
+                            val entry = Entry(
+                                amount = -account.balance,
+                                title = t("Liquidación", "Settlement"),
+                                date = date
+                            )
+                            save(account.copy(entries = account.entries + entry))
+                        }
+                    }
+                ) {
+                    Text(t("Liquidar", "Settle"))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmSettle = false }) {
+                    Text(t("Cancelar", "Cancel"))
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun DetailTopBar(
     account: Account,
+    hidden: Boolean,
     collapse: Float,
+    searching: Boolean,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSearchStart: () -> Unit,
+    onSearchClose: () -> Unit,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onSave: (Account) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onManageSections: () -> Unit
 ) {
     var menu by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(searching) {
+        if (searching) {
+            try {
+                focusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+    }
 
     Row(
         modifier = Modifier
@@ -308,80 +455,148 @@ private fun DetailTopBar(
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = t("Volver", "Back")
-            )
-        }
-        Text(
-            text = account.name,
-            modifier = Modifier
-                .weight(1f)
-                .graphicsLayer {
-                    alpha = collapse
-                    translationY = (1f - collapse) * 10.dp.toPx()
-                },
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Box {
-            IconButton(onClick = { menu = true }) {
+        if (searching) {
+            IconButton(onClick = onSearchClose) {
                 Icon(
-                    imageVector = Icons.Rounded.MoreVert,
-                    contentDescription = t("Más opciones", "More options")
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = t("Volver", "Back")
                 )
             }
-            DropdownMenu(
-                expanded = menu,
-                onDismissRequest = { menu = false }
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                shape = CircleShape,
+                placeholder = { Text(t("Buscar movimientos", "Search movements")) },
+                trailingIcon = if (query.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = t("Limpiar búsqueda", "Clear search")
+                            )
+                        }
+                    }
+                } else {
+                    null
+                }
+            )
+        } else {
+            IconButton(onClick = onBack) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = t("Volver", "Back")
+                )
+            }
+            if (collapse > .15f) {
+                Cover(
+                    account = account,
+                    modifier = Modifier
+                        .size(30.dp)
+                        .graphicsLayer { alpha = collapse }
+                )
+                Spacer(Modifier.width(8.dp))
+            }
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .graphicsLayer {
+                        alpha = collapse
+                        translationY = (1f - collapse) * 10.dp.toPx()
+                    }
             ) {
-                DropdownMenuItem(
-                    text = { Text(t("Editar", "Edit")) },
-                    onClick = {
-                        menu = false
-                        onEdit()
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) }
+                Text(
+                    text = account.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                DropdownMenuItem(
-                    text = { Text(if (account.pinned) t("Desfijar", "Unpin") else t("Fijar", "Pin")) },
-                    onClick = {
-                        menu = false
-                        onSave(account.copy(pinned = !account.pinned))
-                    },
-                    leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) }
+                Text(
+                    text = money(account.balance, hidden, account.currency),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                DropdownMenuItem(
-                    text = { Text(if (account.archived) t("Reactivar", "Restore") else t("Archivar", "Archive")) },
-                    onClick = {
-                        menu = false
-                        onSave(account.copy(archived = !account.archived))
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = if (account.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
-                            contentDescription = null
+            }
+            if (account.entries.isNotEmpty()) {
+                IconButton(onClick = onSearchStart) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = t("Buscar", "Search")
+                    )
+                }
+            }
+            Box {
+                IconButton(onClick = { menu = true }) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = t("Más opciones", "More options")
+                    )
+                }
+                DropdownMenu(
+                    expanded = menu,
+                    onDismissRequest = { menu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text(t("Editar", "Edit")) },
+                        onClick = {
+                            menu = false
+                            onEdit()
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (account.pinned) t("Desfijar", "Unpin") else t("Fijar", "Pin")) },
+                        onClick = {
+                            menu = false
+                            onSave(account.copy(pinned = !account.pinned))
+                        },
+                        leadingIcon = { Icon(Icons.Rounded.PushPin, contentDescription = null) }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (account.archived) t("Reactivar", "Restore") else t("Archivar", "Archive")) },
+                        onClick = {
+                            menu = false
+                            onSave(account.copy(archived = !account.archived))
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (account.archived) Icons.Rounded.Unarchive else Icons.Rounded.Archive,
+                                contentDescription = null
+                            )
+                        }
+                    )
+                    if (account.kind == Kind.PROJECT) {
+                        DropdownMenuItem(
+                            text = { Text(t("Administrar secciones", "Manage sections")) },
+                            onClick = {
+                                menu = false
+                                onManageSections()
+                            },
+                            leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) }
                         )
                     }
-                )
-                ExtraActions(account = account, close = { menu = false })
-                DropdownMenuItem(
-                    text = { Text(t("Eliminar", "Delete"), color = MaterialTheme.colorScheme.error) },
-                    onClick = {
-                        menu = false
-                        confirmDelete = true
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Delete,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error
-                        )
-                    }
-                )
+                    ExtraActions(account = account, close = { menu = false })
+                    DropdownMenuItem(
+                        text = { Text(t("Eliminar", "Delete"), color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                            menu = false
+                            confirmDelete = true
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.Delete,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    )
+                }
             }
         }
     }
@@ -419,6 +634,51 @@ private fun DetailTopBar(
 
 @Composable
 private fun AccountHeader(account: Account, hidden: Boolean) {
+    val currency = account.currency
+    val paid = account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
+    val status: String
+    var secondary: String? = null
+    when (account.kind) {
+        Kind.DEBT -> {
+            status = when {
+                account.entries.isEmpty() -> t("Sin movimientos", "No movements")
+                account.balance <= 0L -> if (account.owedToMe) {
+                    t("Cobro completado", "Collection complete")
+                } else {
+                    t("Deuda liquidada", "Debt settled")
+                }
+                account.owedToMe -> t("Pendiente de cobro", "Collection pending")
+                else -> t("Pendiente de pago", "Payment pending")
+            }
+            if (account.total > 0L) {
+                secondary = if (account.owedToMe) {
+                    "${money(paid, hidden, currency)} ${t("cobrados de", "collected of")} ${money(account.total, hidden, currency)}"
+                } else {
+                    "${money(paid, hidden, currency)} ${t("abonados de", "paid of")} ${money(account.total, hidden, currency)}"
+                }
+            }
+        }
+        Kind.SAVING -> {
+            if (account.goal > 0L) {
+                val base = t("de ${money(account.goal, hidden, currency)}", "of ${money(account.goal, hidden, currency)}")
+                status = if (account.balance >= account.goal) {
+                    "$base · ${t("Meta cumplida", "Goal reached")}"
+                } else {
+                    base
+                }
+            } else {
+                status = t("Saldo actual", "Current balance")
+            }
+        }
+        Kind.PROJECT -> {
+            status = t("Total invertido", "Total invested")
+        }
+    }
+    if (account.archived) {
+        val archived = t("Archivada", "Archived")
+        secondary = if (secondary != null) "$secondary · $archived" else archived
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -443,316 +703,37 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
             )
         }
         Spacer(Modifier.height(10.dp))
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer
-            ) {
-                Text(
-                    text = account.label,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer,
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            Text(
-                text = t("Creada el ${account.date.display()}", "Created on ${account.date.display()}"),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            if (account.archived) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Text(
-                        text = t("Archivada", "Archived"),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(18.dp))
         Text(
-            text = t("Saldo", "Balance"),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = money(account.balance, hidden, account.currency),
+            text = money(account.balance, hidden, currency),
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
-    }
-}
-
-@Composable
-private fun DebtProgress(account: Account, hidden: Boolean, onSettle: (Account) -> Unit) {
-    val total = account.total
-    val paid = account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
-    val pending = (total - paid).coerceAtLeast(0L)
-    val ratio = if (total > 0L) (paid.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else 0f
-    val settled = total > 0L && pending == 0L
-    val status = when {
-        total == 0L -> t("Sin movimientos", "No movements")
-        settled -> t("Liquidada", "Settled")
-        else -> t("${(ratio * 100).roundToInt()}% abonado", "${(ratio * 100).roundToInt()}% paid")
-    }
-    var confirmSettle by remember { mutableStateOf(false) }
-    val lastPayment = remember(account.entries) {
-        account.entries.filter { it.amount < 0 }.maxByOrNull { it.date }
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Text(
-                text = account.label,
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                text = status,
-                style = MaterialTheme.typography.labelMedium,
-                color = if (settled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = if (settled) FontWeight.SemiBold else FontWeight.Normal
-            )
-            Spacer(Modifier.height(12.dp))
-            LinearProgressIndicator(
-                progress = { ratio },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(CircleShape)
-            )
-            Spacer(Modifier.height(14.dp))
-            Row(Modifier.fillMaxWidth()) {
-                ProgressStat(t("Total", "Total"), money(total, hidden, account.currency), Modifier.weight(1f))
-                ProgressStat(t("Abonado", "Paid"), money(paid, hidden, account.currency), Modifier.weight(1f))
-                ProgressStat(t("Pendiente", "Pending"), money(pending, hidden, account.currency), Modifier.weight(1f), alignEnd = true)
-            }
-            Spacer(Modifier.height(14.dp))
-            Text(
-                text = t("Último abono", "Last payment"),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = status,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
+        )
+        if (secondary != null) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = lastPayment?.let { payment ->
-                    t(
-                        "${payment.title.ifBlank { "Abono" }} · ${money(abs(payment.amount), hidden, account.currency)} · ${dayLabel(payment.date)}",
-                        "${payment.title.ifBlank { "Payment" }} · ${money(abs(payment.amount), hidden, account.currency)} · ${dayLabel(payment.date)}"
-                    )
-                } ?: t("Sin abonos registrados", "No payments recorded"),
+                text = secondary,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
-            if (account.balance > 0L) {
-                Spacer(Modifier.height(12.dp))
-                OutlinedButton(
-                    onClick = { confirmSettle = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape
-                ) {
-                    Text(t("Liquidar", "Settle"))
-                }
-            }
         }
-    }
-
-    if (confirmSettle && account.balance > 0L) {
-        val amount = account.balance
-        AlertDialog(
-            onDismissRequest = { confirmSettle = false },
-            title = { Text(t("¿Liquidar cuenta?", "Settle account?")) },
-            text = {
-                Text(
-                    t(
-                        "Se registrará un movimiento de ${money(amount, hidden, account.currency)} para saldar «${account.name}».",
-                        "A payment of ${money(amount, hidden, account.currency)} will settle “${account.name}”."
-                    )
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        confirmSettle = false
-                        if (account.balance > 0L) {
-                            val today = LocalDate.now()
-                            val date = if (today.isBefore(account.date)) account.date else today
-                            val entry = Entry(
-                                amount = -account.balance,
-                                title = t("Liquidación", "Settlement"),
-                                date = date
-                            )
-                            onSettle(account.copy(entries = account.entries + entry))
-                        }
-                    }
-                ) {
-                    Text(t("Liquidar", "Settle"))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmSettle = false }) {
-                    Text(t("Cancelar", "Cancel"))
-                }
-            }
-        )
-    }
-}
-
-@Composable
-private fun SavingProgress(account: Account, hidden: Boolean) {
-    SavingsPanel(account, hidden)
-}
-
-@Composable
-private fun ProgressStat(
-    label: String,
-    value: String,
-    modifier: Modifier = Modifier,
-    alignEnd: Boolean = false
-) {
-    Column(
-        modifier = modifier,
-        horizontalAlignment = if (alignEnd) Alignment.End else Alignment.Start
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.labelLarge,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-}
-
-@Composable
-private fun AccountActions(
-    account: Account,
-    section: String,
-    movement: (Entry?, Boolean, String) -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        when (account.kind) {
-            Kind.DEBT -> {
-                ActionButton(
-                    label = if (account.owedToMe) t("Cobro", "Collection") else t("Abono", "Payment"),
-                    icon = Icons.Rounded.ArrowDownward,
-                    primary = true,
-                    modifier = Modifier.weight(1f),
-                    onClick = { movement(null, true, section) }
-                )
-                ActionButton(
-                    label = t("Cargo", "Charge"),
-                    icon = Icons.Rounded.Add,
-                    primary = false,
-                    modifier = Modifier.weight(1f),
-                    onClick = { movement(null, false, section) }
-                )
-            }
-            Kind.SAVING -> {
-                ActionButton(
-                    label = t("Depósito", "Deposit"),
-                    icon = Icons.Rounded.Add,
-                    primary = true,
-                    modifier = Modifier.weight(1f),
-                    onClick = { movement(null, false, section) }
-                )
-                ActionButton(
-                    label = t("Retiro", "Withdrawal"),
-                    icon = Icons.Rounded.ArrowUpward,
-                    primary = false,
-                    modifier = Modifier.weight(1f),
-                    onClick = { movement(null, true, section) }
-                )
-            }
-            Kind.PROJECT -> {
-                ActionButton(
-                    label = t("Gasto", "Expense"),
-                    icon = Icons.Rounded.ReceiptLong,
-                    primary = true,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = { movement(null, false, section) }
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ActionButton(
-    label: String,
-    icon: ImageVector,
-    primary: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val content: @Composable RowScope.() -> Unit = {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            modifier = Modifier.size(18.dp)
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            text = label,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-    if (primary) {
-        Button(
-            onClick = onClick,
-            modifier = modifier,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            content = content
-        )
-    } else {
-        OutlinedButton(
-            onClick = onClick,
-            modifier = modifier,
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            content = content
-        )
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
 private fun HistoryHeader(
-    query: String,
-    onQuery: (String) -> Unit,
-    showSearch: Boolean,
+    searching: Boolean,
+    period: Int,
+    onPeriod: (Int) -> Unit,
     count: Int?
 ) {
     Column(
@@ -778,34 +759,31 @@ private fun HistoryHeader(
                 )
             }
         }
-        if (showSearch) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = query,
-                onValueChange = onQuery,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = CircleShape,
-                placeholder = { Text(t("Buscar movimiento", "Search movements")) },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Rounded.Search,
-                        contentDescription = null
-                    )
-                },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { onQuery("") }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = t("Limpiar búsqueda", "Clear search")
+        if (searching) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val labels = listOf(
+                    t("Todos", "All"),
+                    t("Hoy", "Today"),
+                    t("Semana", "Week"),
+                    t("Mes", "Month")
+                )
+                labels.forEachIndexed { index, label ->
+                    FilterChip(
+                        selected = period == index,
+                        onClick = { onPeriod(index) },
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall
                             )
                         }
-                    }
-                } else {
-                    null
+                    )
                 }
-            )
+            }
         }
     }
 }
@@ -907,14 +885,8 @@ private fun EntryCard(
         if (section.isNotEmpty() && !section.equals(title, ignoreCase = true)) add(section)
     }.joinToString(" · ")
 
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-        )
+    Column(
+        modifier = Modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -923,11 +895,11 @@ private fun EntryCard(
                     onClick = onClick,
                     onLongClick = onRepeat
                 )
-                .padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
+                .padding(start = 20.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(32.dp),
                 shape = CircleShape,
                 color = if (negative) {
                     MaterialTheme.colorScheme.primaryContainer
@@ -942,7 +914,7 @@ private fun EntryCard(
                     Icon(
                         imageVector = if (negative) Icons.Rounded.ArrowDownward else Icons.Rounded.ArrowUpward,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(18.dp),
                         tint = if (negative) {
                             MaterialTheme.colorScheme.onPrimaryContainer
                         } else {
@@ -1029,6 +1001,10 @@ private fun EntryCard(
                 }
             }
         }
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 20.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        )
     }
 
     if (confirmDelete) {

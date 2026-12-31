@@ -12,7 +12,7 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1
-        versionName = "1.0.0"
+        versionName = "1.1.0"
         val abi = providers.gradleProperty("abi").getOrElse("armeabi-v7a")
         require(abi in setOf("armeabi-v7a", "arm64-v8a"))
         ndk { abiFilters += abi }

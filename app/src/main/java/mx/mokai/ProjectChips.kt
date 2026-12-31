@@ -29,7 +29,6 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DragIndicator
 import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -59,22 +58,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 
 @Composable
-fun ProjectChips(
-    account: Account,
-    selected: String,
-    select: (String) -> Unit,
-    save: (Account) -> Unit
-) {
+fun ProjectChips(account: Account, selected: String, select: (String) -> Unit, save: (Account) -> Unit, manage: Boolean = false, onManageChange: (Boolean) -> Unit = {}) {
     val sections = account.sections
     val listState = rememberLazyListState()
-    var managing by remember { mutableStateOf(false) }
+    var managing by remember { mutableStateOf(manage) }
+    LaunchedEffect(manage) { if (manage) { managing = true } }
 
     val accountState = rememberUpdatedState(account)
     val selectState = rememberUpdatedState(select)
     val saveState = rememberUpdatedState(save)
 
     var creating by remember { mutableStateOf(false) }
-    fun createUnique() { managing = false; creating = true }
+    fun createUnique() { managing = false; onManageChange(false); creating = true }
     if (creating) {
         var draft by remember { mutableStateOf("") }
         val name = draft.trim()
@@ -100,7 +95,7 @@ fun ProjectChips(
         modifier = Modifier
             .fillMaxWidth()
             .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+            .padding(start = 16.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
@@ -115,7 +110,7 @@ fun ProjectChips(
                     label = t("Todas", "All"),
                     active = selected.isEmpty(),
                     onClick = { select("") },
-                    onLongClick = { managing = true }
+                    onLongClick = { managing = true; onManageChange(true) }
                 )
             }
             items(items = sections, key = { "section:$it" }) { name ->
@@ -123,18 +118,12 @@ fun ProjectChips(
                     label = name,
                     active = selected == name,
                     onClick = { select(name) },
-                    onLongClick = { managing = true }
+                    onLongClick = { managing = true; onManageChange(true) }
                 )
             }
         }
         IconButton(onClick = { createUnique() }) {
             Icon(Icons.Rounded.Add, contentDescription = t("Añadir sección", "Add section"))
-        }
-        IconButton(onClick = { managing = true }) {
-            Icon(
-                imageVector = Icons.Rounded.MoreVert,
-                contentDescription = t("Administrar secciones", "Manage sections")
-            )
         }
     }
 
@@ -145,7 +134,7 @@ fun ProjectChips(
             select = select,
             save = save,
             onCreate = { createUnique() },
-            onClose = { managing = false }
+            onClose = { managing = false; onManageChange(false) }
         )
     }
 }

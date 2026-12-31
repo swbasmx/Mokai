@@ -77,6 +77,7 @@ internal fun encodeBook(book: Book): String {
     return JSONObject()
         .put("trash",trash)
         .put("intensity",book.intensity)
+        .put("density",book.density)
         .put("language",book.language)
         .put("defaultCurrency",book.defaultCurrency)
         .put("accounts", accounts)
@@ -153,6 +154,7 @@ internal fun decodeBook(text: String): Book {
     return Book(
         accounts = accounts.take(active), trash = trash,
         intensity = root.optInt("intensity",1).coerceIn(0,3),
+        density = root.optInt("density",1).coerceIn(0,2),
         language = root.optString("language","auto").also { require(it in listOf("auto","es","en")) },
         defaultCurrency = root.optString("defaultCurrency","MXN").also { require(it in currencies) },
         grid = root.getBoolean("grid"),

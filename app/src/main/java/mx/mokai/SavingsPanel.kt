@@ -1,6 +1,5 @@
 package mx.mokai
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,15 +12,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
-import kotlin.math.roundToInt
 
 @Composable
 fun SavingsPanel(account: Account, hidden: Boolean) {
     val today = LocalDate.now()
-    fun formatted(value:Long) = money(value, hidden, account.currency)
+    fun formatted(value: Long) = money(value, hidden, account.currency)
     val goal = account.goal
     val saved = account.balance
-    val hasGoal = goal > 0L
+    val horizontal = when (LocalBook.current.density) {
+        0 -> 12.dp
+        2 -> 20.dp
+        else -> 16.dp
+    }
     var showMonth by remember(account.id) { mutableStateOf(false) }
     val monthEntries = remember(account.entries, today) {
         account.entries.filter { !it.date.isAfter(today) && it.date.year == today.year && it.date.month == today.month }
@@ -29,35 +31,38 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
     }
     val monthNet = monthEntries.sumOf { it.amount }
 
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (hasGoal) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = horizontal, end = horizontal, top = 2.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (goal > 0L) {
             val remaining = (goal - saved).coerceAtLeast(0L)
             val done = remaining == 0L
-            val raw = (saved.toDouble() / goal).coerceIn(0.0, 1.0)
-            val pct = if (done) 100 else (raw * 100).toInt().coerceIn(0, 99)
-            val anim by animateFloatAsState(targetValue = raw.toFloat(), label = "goal")
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(t("Meta ","Goal ") + formatted(goal), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(if (done) t("Meta cumplida", "Goal reached") else "$pct%", style = MaterialTheme.typography.labelMedium,
-                    color = if (done) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = if (done) FontWeight.SemiBold else FontWeight.Normal)
+            if (done) {
+                Text(
+                    text = t("Meta cumplida", "Goal reached"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.SemiBold
+                )
+            } else {
+                Text(
+                    text = t("Te faltan ", "Still needed ") + formatted(remaining),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
-            LinearProgressIndicator(
-                progress = { anim },
-                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(99.dp))
-            )
-            if (!done) {
-                Text(t("Faltan ","Remaining: ") + formatted(remaining), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            account.target?.let { t ->
-                val days = ChronoUnit.DAYS.between(today, t)
+            account.target?.let { targetDate ->
+                val days = ChronoUnit.DAYS.between(today, targetDate)
                 val note = when {
-                    done -> t("Objetivo: ","Goal: ") + t.display()
-                    days == 0L -> t("La meta vence hoy","Target date is today")
-                    days < 0 -> t("Fecha objetivo superada · ","Target date passed · ") + t.display()
+                    done -> t("Objetivo: ", "Goal: ") + targetDate.display()
+                    days == 0L -> t("La meta vence hoy", "Target date is today")
+                    days < 0 -> t("Fecha objetivo superada · ", "Target date passed · ") + targetDate.display()
                     else -> {
                         val daily = (remaining + days - 1) / days // redondeo arriba en centavos
-                        "${t.display()} · ${formatted(daily)}" + t("/día", "/day")
+                        "${targetDate.display()} · ${formatted(daily)}" + t("/día", "/day")
                     }
                 }
                 Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -65,7 +70,7 @@ fun SavingsPanel(account: Account, hidden: Boolean) {
         }
 
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { showMonth = !showMonth }.padding(vertical = 4.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { showMonth = !showMonth }.padding(vertical = 2.dp),
             horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically
         ) {
             Text(t("Este mes", "This month"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -46,6 +46,7 @@ private fun shapeNames() = listOf(t("Redondeada", "Rounded"), t("Circular", "Cir
 private fun intensityNames() = listOf(
     t("Suave", "Soft"), t("Equilibrado", "Balanced"), t("Vibrante", "Vibrant"), t("Sólido", "Solid")
 )
+private fun densityNames() = listOf(t("Compacta", "Compact"), t("Normal", "Normal"), t("Amplia", "Spacious"))
 
 internal fun contrast(a: Color, b: Color): Float =
     (max(a.luminance(), b.luminance()) + .05f) / (min(a.luminance(), b.luminance()) + .05f)
@@ -117,7 +118,7 @@ fun AppearanceSettings(book: Book, change: (Book) -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(t("Color y portada", "Color & cover"), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
             Spacer(Modifier.height(2.dp))
-            Text("${paletteNames()[index]} · ${intensityNames()[book.intensity.coerceIn(0, 3)]} · ${sizeNames()[book.coverSize.coerceIn(0, 2)]} · ${shapeNames()[book.coverShape.coerceIn(0, 2)]}",
+            Text("${paletteNames()[index]} · ${intensityNames()[book.intensity.coerceIn(0, 3)]} · ${densityNames()[book.density.coerceIn(0, 2)]} · ${sizeNames()[book.coverSize.coerceIn(0, 2)]}",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -134,6 +135,7 @@ private fun AppearanceSheet(book: Book, dark: Boolean, canYou: Boolean, change: 
         if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else null
     val intensity = book.intensity.coerceIn(0, 3)
+    val density = book.density.coerceIn(0, 2)
     val previews = remember(dark, book.amoled, book.customColor, dynamic?.primary, intensity) {
         val base = if (dark) darkColorScheme() else lightColorScheme()
         val you = dynamic?.let { tinted(it, it.primary, dark, book.amoled, intensity) }
@@ -157,7 +159,7 @@ private fun AppearanceSheet(book: Book, dark: Boolean, canYou: Boolean, change: 
                 Text(t("Apariencia", "Appearance"), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 TextButton(onClick = {
                     change(book.copy(palette = defaults.palette, customColor = defaults.customColor,
-                        amoled = defaults.amoled, intensity = defaults.intensity,
+                        amoled = defaults.amoled, intensity = defaults.intensity, density = defaults.density,
                         coverSize = defaults.coverSize, coverShape = defaults.coverShape))
                 }) { Text(t("Restablecer", "Reset")) }
             }
@@ -179,6 +181,8 @@ private fun AppearanceSheet(book: Book, dark: Boolean, canYou: Boolean, change: 
             ChoiceRow(intensityNames(), intensity) { change(book.copy(intensity = it)) }
             ToggleRow(t("Negro puro", "Pure black"), t("Usa fondo negro puro en el modo oscuro.", "Use a pure black background in dark mode."),
                 book.amoled) { change(book.copy(amoled = it)) }
+            SectionLabel(t("Densidad de interfaz", "Interface density"))
+            ChoiceRow(densityNames(), density) { change(book.copy(density = it)) }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             SectionLabel(t("Tamaño y forma de portada", "Cover size & shape"))
             ChoiceRow(sizeNames(), book.coverSize.coerceIn(0, 2)) { change(book.copy(coverSize = it)) }
