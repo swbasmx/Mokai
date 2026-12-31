@@ -1,13 +1,95 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <application android:label="Mokai" android:icon="@drawable/mokai" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+
+        <!-- MainActivity stays launchable/exported; launcher icons are controlled via aliases. -->
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden">
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
+
+        <!-- Default launcher (Flow). Enabled by default for upgrades/default flow. -->
+        <activity-alias
+            android:name=".LauncherFlow"
+            android:enabled="true"
+            android:exported="true"
+            android:icon="@drawable/mokai"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-        </activity>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherClassic"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/mokai_classic"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherBalance"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/mokai_balance"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherGrowth"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/mokai_growth"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherWallet"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/mokai_wallet"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <activity-alias
+            android:name=".LauncherSeed"
+            android:enabled="false"
+            android:exported="true"
+            android:icon="@drawable/mokai_seed"
+            android:label="Mokai"
+            android:targetActivity=".MainActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+
+        <service
+            android:name=".AutoBackupJob"
+            android:exported="true"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
     </application>
 </manifest>

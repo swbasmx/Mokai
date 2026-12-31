@@ -28,6 +28,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.abs
+import org.json.JSONObject
 
 @Composable
 fun Quick(
@@ -45,7 +46,7 @@ fun Quick(
     val heading = remember(account.kind, account.owedToMe, negative, section) {
         movementTitle(account, negative, section)
     }
-    val today = remember(account.date) { LocalDate.now().coerceAtLeast(account.date) }
+    val today = currentDay()
     val yesterday = today.minusDays(1)
     val askSection = account.kind == Kind.PROJECT && section.isBlank()
     val digits = currencyDigits(account.currency)
@@ -59,7 +60,11 @@ fun Quick(
         )
     }
     var date by remember(account.id, negative, section, repeatEntry?.id) {
-        mutableStateOf(today)
+        mutableStateOf(today.coerceAtLeast(account.date))
+    }
+    var datePicked by remember(account.id, negative, section, repeatEntry?.id) { mutableStateOf(false) }
+    LaunchedEffect(today) {
+        if (!datePicked) date = today.coerceAtLeast(account.date)
     }
     var sectionText by remember(account.id, negative, section, repeatEntry?.id) {
         mutableStateOf(if (section.isNotBlank()) section else (repeatEntry?.section ?: "").trim())
@@ -73,6 +78,33 @@ fun Quick(
         mutableStateOf(false)
     }
 
+    val slot = remember(account.id, account.currency, negative, section, repeatEntry?.id) {
+        movementKey(account, negative, section, null, repeatEntry)
+    }
+    fun fields() = JSONObject().put("amount", amountText).put("date", date.toString())
+        .put("section", sectionText).put("title", titleText).put("edited", !repeatEntry?.title.isNullOrBlank())
+    fun details(data: JSONObject) {
+        sent = true
+        val value = parseMoney(data.optString("amount").trim(), account.currency) ?: 0L
+        more(Entry(
+            amount = if (negative) -value else value,
+            title = data.optString("title", heading), date = data.draftDate(date),
+            section = if (account.kind == Kind.PROJECT) data.optString("section") else "",
+            id = "draft:$slot"
+        ))
+    }
+    val session = rememberDraft(account.id, slot, cancel, snapshot = { fields() }) { data ->
+        if (data.optBoolean("full")) {
+            finish(data.toString())
+            details(data)
+        } else {
+            amountText = data.optString("amount")
+            date = data.draftDate(date)
+            sectionText = data.optString("section")
+        }
+    }
+    if (!session.ready) return
+    LaunchedEffect(sent) { if (sent) { kotlinx.coroutines.delay(600); sent = false } }
     LaunchedEffect(Unit) {
         runCatching { amountFocus.requestFocus() }
         keyboard?.show()
@@ -133,22 +165,14 @@ fun Quick(
             account.sections
         }
         sent = true
-        save(account.copy(entries = entries, sections = sections))
+        session.submit(account.copy(entries = entries, sections = sections), save)
     }
 
     fun openFull() {
         if (sent) return
-        val amount = parseMoney(amountText.trim(), account.currency)?.let { if (negative) -it else it } ?: 0L
-        sent = true
-        more(
-            Entry(
-                amount = amount,
-                title = titleText.trim().ifBlank { heading },
-                date = date,
-                section = if (account.kind == Kind.PROJECT) selectedSection else "",
-                id = freshId()
-            )
-        )
+        val data = fields().put("full", true).put("section", if (account.kind == Kind.PROJECT) selectedSection else "")
+        session.finish(data.toString())
+        details(data)
     }
 
     ModalBottomSheet(
@@ -226,20 +250,21 @@ fun Quick(
                 ) {
                     FilterChip(
                         selected = date == today,
-                        onClick = { date = today; error = null },
+                        enabled = !today.isBefore(account.date),
+                        onClick = { date = today; datePicked = true; error = null },
                         label = { Text(t("Hoy", "Today")) }
                     )
                     FilterChip(
                         selected = date == yesterday,
                         enabled = !yesterday.isBefore(account.date),
-                        onClick = { date = yesterday; error = null },
+                        onClick = { date = yesterday; datePicked = true; error = null },
                         label = { Text(t("Ayer", "Yesterday")) }
                     )
                     AssistChip(
                         onClick = {
                             DatePickerDialog(
                                 context,
-                                { _, year, month, day -> date = LocalDate.of(year, month + 1, day); error = null },
+                                { _, year, month, day -> date = LocalDate.of(year, month + 1, day); datePicked = true; error = null },
                                 date.year,
                                 date.monthValue - 1,
                                 date.dayOfMonth

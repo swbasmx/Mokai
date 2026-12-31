@@ -15,7 +15,7 @@ import java.time.temporal.ChronoUnit
 
 @Composable
 fun SavingsPanel(account: Account, hidden: Boolean) {
-    val today = LocalDate.now()
+    val today = currentDay()
     fun formatted(value: Long) = money(value, hidden, account.currency)
     val goal = account.goal
     val saved = account.balance

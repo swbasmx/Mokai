@@ -18,7 +18,8 @@ data class Entry(
     val title: String,
     val date: LocalDate = LocalDate.now(),
     val section: String = "",
-    val id: String = UUID.randomUUID().toString()
+    val id: String = UUID.randomUUID().toString(),
+    val createdAt: Long = System.currentTimeMillis()
 )
 
 data class Account(
@@ -38,10 +39,11 @@ data class Account(
     val archived: Boolean = false,
     val target: LocalDate? = null,
     val currency: String = "MXN",
-    val customCover: Int? = null
+    val customCover: Int? = null,
+    val historyOrder: Int = 0
 ) {
     val balance = entries.sumOf { it.amount }
-    val total = entries.filter { it.amount > 0 }.sumOf { it.amount }
+    val total = entries.sumOf { it.amount.coerceAtLeast(0L) }
     val label get() = when {
         kind != Kind.DEBT -> kind.label
         owedToMe -> t("Me deben", "Owed to me")
@@ -69,12 +71,55 @@ data class Book(
     val defaultCurrency: String = "MXN",
     val intensity: Int = 1,
     val density: Int = 1,
-    val trash: List<Removed> = emptyList()
+    val trash: List<Removed> = emptyList(),
+    val gestures: Boolean = true
 )
+
+// Stable sorting preserves insertion order on ties; reverse for newest-first views.
+fun List<Entry>.orderedHistory(order: Int): List<Entry> {
+    val chronological = compareBy<Entry> { it.date }.thenBy { it.createdAt }
+    val amount = compareBy<Entry> { kotlin.math.abs(it.amount) }
+    return when (order) {
+        1 -> sortedWith(chronological)
+        2 -> asReversed().sortedWith(amount.reversed().then(chronological.reversed()))
+        3 -> asReversed().sortedWith(amount.then(chronological.reversed()))
+        else -> asReversed().sortedWith(chronological.reversed())
+    }
+}
+
+fun Account.progressPercent(): Int? {
+    val ratio = progressFraction() ?: return null
+    val complete = if (kind == Kind.DEBT) balance <= 0L else balance >= goal
+    return if (complete) 100 else (ratio * 100).toInt().coerceIn(0,99)
+}
+
+internal fun Account.reviewReasons(previous: Account?, today: LocalDate = LocalDate.now()): List<String> {
+    if (previous != null && previous.entries === entries && previous.date == date && previous.goal == goal) return emptyList()
+    val prior = previous?.entries.orEmpty()
+    val changes = when {
+        previous == null -> entries
+        entries.size == prior.size + 1 -> listOf(entries.last())
+        entries.size != prior.size -> emptyList()
+        else -> entries.filterIndexed { index, e -> e.amount != prior[index].amount || e.date != prior[index].date || e.title != prior[index].title }
+    }
+    val limit = 1_000_000L * when (currencyDigits(currency)) { 0 -> 1; 3 -> 1000; else -> 100 }
+    return buildList {
+        if ((previous?.date != date && date > today) || changes.any { it.date > today }) {
+            add(t("La fecha es futura. El saldo cambiará desde ahora.", "The date is in the future. Your balance will change now."))
+        }
+        if ((previous?.goal != goal && goal >= limit) || changes.any { kotlin.math.abs(it.amount) >= limit }) {
+            add(t("El importe es de un millón o más ($currency).", "The amount is one million or more ($currency)."))
+        }
+        if (changes.any { e -> prior.any { other ->
+            other.id != e.id && other.amount == e.amount && other.date == e.date &&
+                other.title.trim().equals(e.title.trim(), true) && other.section == e.section
+        } }) add(t("Ya existe un movimiento con el mismo concepto, fecha e importe.", "A transaction with the same title, date and amount already exists."))
+    }
+}
 
 fun Account.progressFraction(): Float? = when (kind) {
     Kind.DEBT -> {
-        val paid = entries.filter { it.amount < 0 }.sumOf { -it.amount }
+        val paid = total - balance
         if (total > 0L) (paid.toDouble() / total).coerceIn(0.0, 1.0).toFloat() else null
     }
     Kind.SAVING -> if (goal > 0L) (balance.coerceAtLeast(0L).toDouble() / goal).coerceIn(0.0, 1.0).toFloat() else null

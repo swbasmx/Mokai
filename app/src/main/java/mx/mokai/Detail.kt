@@ -3,6 +3,10 @@
 package mx.mokai
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
@@ -31,6 +35,9 @@ import androidx.compose.material.icons.rounded.Archive
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
@@ -58,6 +65,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,6 +76,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -74,7 +86,6 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.YearMonth
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 private val MONTHS_ES = listOf(
     "Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio",
@@ -85,8 +96,22 @@ private val MONTHS_EN = listOf(
     "July", "August", "September", "October", "November", "December"
 )
 
-private fun dayLabel(date: LocalDate): String {
-    val today = LocalDate.now()
+@Composable
+fun currentDay(): LocalDate {
+    var day by remember { mutableStateOf(LocalDate.now()) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            val next = LocalDate.now()
+            if (next != day) day = next
+            val now = java.time.LocalDateTime.now()
+            val wait = java.time.Duration.between(now, next.plusDays(1).atStartOfDay()).toMillis().coerceAtLeast(30_000L)
+            kotlinx.coroutines.delay(wait)
+        }
+    }
+    return day
+}
+
+private fun dayLabel(date: LocalDate, today: LocalDate): String {
     return when (date) {
         today -> t("Hoy", "Today")
         today.minusDays(1) -> t("Ayer", "Yesterday")
@@ -106,6 +131,7 @@ fun Detail(
 ) {
     val listState = rememberLazyListState()
     val repeat = LocalRepeat.current
+    val today = currentDay()
 
     val collapse by remember(listState) {
         derivedStateOf {
@@ -125,6 +151,7 @@ fun Detail(
     var section by rememberSaveable(account.id) { mutableStateOf("") }
     var query by rememberSaveable(account.id) { mutableStateOf("") }
     var searching by rememberSaveable(account.id) { mutableStateOf(false) }
+    var breakdown by rememberSaveable(account.id) { mutableStateOf(false) }
     var period by rememberSaveable(account.id) { mutableStateOf(0) }
     var manageSections by rememberSaveable(account.id) { mutableStateOf(false) }
     var confirmSettle by remember { mutableStateOf(false) }
@@ -139,13 +166,13 @@ fun Detail(
     val activeSection = if (account.kind == Kind.PROJECT && section in account.sections) section else ""
     val q = query.trim()
 
-    val filtered = remember(account.entries, activeSection, period, q, hidden) {
+    val order = account.historyOrder
+    val filtered = remember(account.entries, activeSection, period, q, hidden, order, account.currency, today) {
         val bySection = if (activeSection.isEmpty()) {
             account.entries
         } else {
             account.entries.filter { it.section == activeSection }
         }
-        val today = LocalDate.now()
         val byPeriod = if (period == 0) {
             bySection
         } else {
@@ -166,14 +193,17 @@ fun Detail(
                 entry.title.contains(q, ignoreCase = true) ||
                     entry.section.contains(q, ignoreCase = true) ||
                     entry.date.display().contains(q, ignoreCase = true) ||
-                    dayLabel(entry.date).contains(q, ignoreCase = true) ||
+                    dayLabel(entry.date, today).contains(q, ignoreCase = true) ||
                     (!hidden && (unsigned.contains(q, ignoreCase = true) ||
                     money(entry.amount, false, account.currency).contains(q, ignoreCase = true)))
             }
         }
-        searched.sortedWith(compareByDescending<Entry> { it.date })
+        searched.orderedHistory(order)
     }
-    val grouped = remember(filtered) { filtered.groupBy { it.date.withDayOfMonth(1) } }
+    val grouped: Map<YearMonth?, List<Entry>> = remember(filtered, order) {
+        if (order in 2..3) mapOf<YearMonth?, List<Entry>>(null to filtered)
+        else filtered.groupBy<Entry, YearMonth?> { YearMonth.from(it.date) }
+    }
 
     val subtotal = remember(account.entries, activeSection) {
         val scoped = if (activeSection.isEmpty()) {
@@ -187,32 +217,17 @@ fun Detail(
         if (activeSection.isEmpty()) account.entries.size else account.entries.count { it.section == activeSection }
     }
 
-    val paid = remember(account.entries) {
-        account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
-    }
-    val (progress, progressLabel) = when (account.kind) {
-        Kind.DEBT -> if (account.total > 0L) {
-            val ratio = (paid.toDouble() / account.total).coerceIn(0.0, 1.0)
-            ratio.toFloat() to "${(ratio * 100).roundToInt().coerceIn(0, 100)}%"
-        } else {
-            null to null
-        }
-        Kind.SAVING -> if (account.goal > 0L) {
-            val ratio = (account.balance.coerceAtLeast(0L).toDouble() / account.goal).coerceIn(0.0, 1.0)
-            ratio.toFloat() to "${(ratio * 100).roundToInt().coerceIn(0, 100)}%"
-        } else {
-            null to null
-        }
-        Kind.PROJECT -> null to null
-    }
+    val progress = remember(account) { account.progressFraction() }
+    val progressLabel = remember(account) { account.progressPercent()?.let { "$it%" } }
 
-    val horizontalPad = when (LocalBook.current.density) {
-        0 -> 12.dp
-        2 -> 20.dp
-        else -> 16.dp
+    val horizontalPad = detailPadding()
+    val pastActions by remember(listState) {
+        // Cover, info and actions occupy indices 0..2 outside search.
+        derivedStateOf { listState.firstVisibleItemIndex > 2 }
     }
-    val actionsVisible by remember(listState) {
-        derivedStateOf { listState.layoutInfo.visibleItemsInfo.any { it.key == "actions" } }
+    val activeList = if (searching) rememberLazyListState() else listState
+    LaunchedEffect(searching, q, period, activeSection, order) {
+        if (searching) activeList.scrollToItem(0)
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -229,6 +244,7 @@ fun Detail(
                 query = query,
                 onQueryChange = { query = it },
                 onSearchStart = { searching = true },
+                onBalance = { breakdown = true },
                 onSearchClose = {
                     searching = false
                     query = ""
@@ -244,11 +260,11 @@ fun Detail(
             )
 
             LazyColumn(
-                state = listState,
+                state = activeList,
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 96.dp)
+                contentPadding = PaddingValues(bottom = if (searching) horizontalPad else 112.dp + horizontalPad)
             ) {
-                item(key = "cover") {
+                if (!searching) item(key = "cover") {
                     Box(Modifier.fillMaxWidth().padding(start = horizontalPad, end = horizontalPad, top = 8.dp, bottom = 0.dp).graphicsLayer {
                         scaleX = 1f - collapse * .18f
                         scaleY = scaleX
@@ -258,11 +274,11 @@ fun Detail(
                     }
                 }
 
-                item(key = "info") {
-                    AccountHeader(account, hidden)
+                if (!searching) item(key = "info") {
+                    AccountHeader(account, hidden) { breakdown = true }
                 }
 
-                item(key = "actions") {
+                if (!searching) item(key = "actions") {
                     QuickActions(
                         account = account,
                         section = activeSection,
@@ -303,8 +319,9 @@ fun Detail(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Spacer(Modifier.width(12.dp))
-                                Text(
+                                AmountText(
                                     text = money(subtotal, hidden, account.currency),
+                                    hidden = hidden,
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold
                                 )
@@ -315,6 +332,8 @@ fun Detail(
 
                 item(key = "historyHeader") {
                     HistoryHeader(
+                        order = order,
+                        onOrder = { if (it != order) save(account.copy(historyOrder = it)) },
                         searching = searching,
                         period = period,
                         onPeriod = { period = it },
@@ -334,7 +353,7 @@ fun Detail(
                     }
                 } else {
                     grouped.forEach { (month, entries) ->
-                        item(key = "month-${month.year}-${month.monthValue}") {
+                        if (month != null) item(key = "month-$month") {
                             MonthHeader(month.year, month.monthValue)
                         }
                         items(items = entries, key = { it.id }) { entry ->
@@ -342,6 +361,7 @@ fun Detail(
                                 entry = entry,
                                 hidden = hidden,
                                 account = account,
+                                today = today,
                                 save = save,
                                 onClick = { movement(entry, entry.amount < 0, entry.section) },
                                 onRepeat = { repeat(entry) }
@@ -352,7 +372,7 @@ fun Detail(
             }
         }
 
-        if (!actionsVisible && !searching) {
+        if (pastActions && !searching) {
             FloatingActionButton(
                 onClick = {
                     when (account.kind) {
@@ -377,6 +397,8 @@ fun Detail(
         }
     }
 
+    if (breakdown) BalanceBreakdown(account, hidden) { breakdown = false }
+
     if (confirmSettle && account.kind == Kind.DEBT && account.balance > 0L) {
         val amount = account.balance
         AlertDialog(
@@ -395,8 +417,8 @@ fun Detail(
                     onClick = {
                         confirmSettle = false
                         if (account.kind == Kind.DEBT && account.balance > 0L) {
-                            val today = LocalDate.now()
-                            val date = if (today.isBefore(account.date)) account.date else today
+                            val settleDay = LocalDate.now()
+                            val date = if (settleDay.isBefore(account.date)) account.date else settleDay
                             val entry = Entry(
                                 amount = -account.balance,
                                 title = t("Liquidación", "Settlement"),
@@ -427,6 +449,7 @@ private fun DetailTopBar(
     query: String,
     onQueryChange: (String) -> Unit,
     onSearchStart: () -> Unit,
+    onBalance: () -> Unit,
     onSearchClose: () -> Unit,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -515,12 +538,13 @@ private fun DetailTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
+                AmountText(
                     text = money(account.balance, hidden, account.currency),
-                    style = MaterialTheme.typography.labelSmall,
+                    hidden = hidden,
+                    modifier = Modifier.clickable(enabled = collapse > .5f, onClick = onBalance),
+                    style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    maxLines = 1
                 )
             }
             if (account.entries.isNotEmpty()) {
@@ -633,8 +657,70 @@ private fun DetailTopBar(
 }
 
 @Composable
-private fun AccountHeader(account: Account, hidden: Boolean) {
+private fun detailPadding() = when (LocalBook.current.density) {
+    0 -> 12.dp
+    2 -> 20.dp
+    else -> 16.dp
+}
+
+@Composable
+private fun AmountText(
+    text: String,
+    hidden: Boolean,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    fontWeight: FontWeight? = null,
+    color: Color = Color.Unspecified,
+    textAlign: TextAlign = TextAlign.End,
+    maxLines: Int = Int.MAX_VALUE
+) {
+    // Drop the previous amount immediately when privacy changes.
+    key(hidden) {
+        Crossfade(targetState = text, modifier = modifier, animationSpec = tween(180), label = "amount") {
+            Text(
+                text = it, style = style.copy(fontFeatureSettings = "tnum"),
+                fontWeight = fontWeight, color = color, textAlign = textAlign,
+                maxLines = maxLines, overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun BalanceBreakdown(account: Account, hidden: Boolean, close: () -> Unit) {
+    val (plus, minus) = when (account.kind) {
+        Kind.SAVING -> t("Depósitos", "Deposits") to t("Retiros", "Withdrawals")
+        Kind.PROJECT -> t("Gastos", "Expenses") to t("Reembolsos", "Refunds")
+        Kind.DEBT -> t("Deuda total", "Total debt") to if (account.owedToMe) t("Cobros", "Collections") else t("Abonos", "Payments")
+    }
+    val rows = listOf(
+        plus to account.entries.sumOf { it.amount.coerceAtLeast(0L) },
+        minus to account.entries.sumOf { it.amount.coerceAtMost(0L) },
+        t("Saldo", "Balance") to account.balance
+    )
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text(t("Desglose del saldo", "Balance breakdown")) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                rows.forEachIndexed { index, (label, amount) ->
+                    if (index == rows.lastIndex) HorizontalDivider()
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(label, Modifier.weight(1f))
+                        AmountText(money(amount, hidden, account.currency), hidden,
+                            MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = close) { Text(t("Cerrar", "Close")) } }
+    )
+}
+
+@Composable
+private fun AccountHeader(account: Account, hidden: Boolean, onBalance: () -> Unit) {
     val currency = account.currency
+    val balanceText = money(account.balance, hidden, currency)
     val paid = account.entries.filter { it.amount < 0 }.sumOf { -it.amount }
     val status: String
     var secondary: String? = null
@@ -660,12 +746,7 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
         }
         Kind.SAVING -> {
             if (account.goal > 0L) {
-                val base = t("de ${money(account.goal, hidden, currency)}", "of ${money(account.goal, hidden, currency)}")
-                status = if (account.balance >= account.goal) {
-                    "$base · ${t("Meta cumplida", "Goal reached")}"
-                } else {
-                    base
-                }
+                status = t("Meta: ${money(account.goal, hidden, currency)}", "Goal: ${money(account.goal, hidden, currency)}")
             } else {
                 status = t("Saldo actual", "Current balance")
             }
@@ -682,7 +763,7 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = detailPadding()),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Text(
@@ -703,16 +784,18 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
             )
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            text = money(account.balance, hidden, currency),
-            style = MaterialTheme.typography.displaySmall,
+        AmountText(
+            text = balanceText,
+            hidden = hidden,
+            modifier = Modifier.clickable(onClickLabel = t("Ver desglose", "Show breakdown"), onClick = onBalance),
+            style = if (balanceText.length > 14) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = status,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
@@ -720,7 +803,7 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
             Spacer(Modifier.height(2.dp))
             Text(
                 text = secondary,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
@@ -731,6 +814,8 @@ private fun AccountHeader(account: Account, hidden: Boolean) {
 
 @Composable
 private fun HistoryHeader(
+    order: Int,
+    onOrder: (Int) -> Unit,
     searching: Boolean,
     period: Int,
     onPeriod: (Int) -> Unit,
@@ -739,7 +824,7 @@ private fun HistoryHeader(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp)
+            .padding(horizontal = detailPadding(), vertical = 4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -757,6 +842,27 @@ private fun HistoryHeader(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            Box {
+                var expanded by remember { mutableStateOf(false) }
+                val options = listOf(
+                    t("Más recientes", "Newest first"), t("Más antiguos", "Oldest first"),
+                    t("Mayor importe", "Highest amount"), t("Menor importe", "Lowest amount")
+                )
+                IconButton(onClick = { expanded = true }) {
+                    Icon(Icons.Rounded.SwapVert, t("Ordenar movimientos", "Sort movements"))
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    options.forEachIndexed { index, label ->
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            trailingIcon = {
+                                if (index == order) Icon(Icons.Rounded.Check, t("Seleccionado", "Selected"))
+                            },
+                            onClick = { expanded = false; onOrder(index) }
+                        )
+                    }
+                }
             }
         }
         if (searching) {
@@ -857,10 +963,57 @@ private fun MonthHeader(year: Int, month: Int) {
         text = "${t(MONTHS_ES[index], MONTHS_EN[index])} $year",
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+            .padding(start = detailPadding(), end = detailPadding(), top = 12.dp, bottom = 8.dp),
         style = MaterialTheme.typography.labelLarge,
         color = MaterialTheme.colorScheme.primary,
         fontWeight = FontWeight.SemiBold
+    )
+}
+
+@Composable
+private fun SwipeEntry(
+    enabled: Boolean,
+    onRepeat: () -> Unit,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val repeat by rememberUpdatedState(onRepeat)
+    val delete by rememberUpdatedState(onDelete)
+    var offset by remember(enabled) { mutableStateOf(0f) }
+    val swipe = if (!enabled) Modifier else Modifier.pointerInput(Unit) {
+        val threshold = 80.dp.toPx()
+        detectHorizontalDragGestures(
+            onDragCancel = { offset = 0f },
+            onDragEnd = {
+                val distance = offset
+                offset = 0f
+                when {
+                    distance >= threshold -> repeat()
+                    distance <= -threshold -> delete()
+                }
+            },
+            onHorizontalDrag = { _, delta ->
+                offset = (offset + delta).coerceIn(-threshold * 1.5f, threshold * 1.5f)
+            }
+        )
+    }
+    Box(Modifier.fillMaxWidth().then(swipe)) {
+        if (offset != 0f) {
+            val right = offset > 0f
+            Icon(
+                if (right) Icons.Rounded.Repeat else Icons.Rounded.Delete,
+                if (right) t("Repetir", "Repeat") else t("Eliminar", "Delete"),
+                Modifier.align(if (right) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 16.dp),
+                tint = if (right) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+        }
+        Box(Modifier.graphicsLayer { translationX = offset }.background(MaterialTheme.colorScheme.surface)) {
+            content()
+        }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = detailPadding()),
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
     )
 }
 
@@ -869,6 +1022,7 @@ private fun EntryCard(
     entry: Entry,
     hidden: Boolean,
     account: Account,
+    today: LocalDate,
     save: (Account) -> Unit,
     onClick: () -> Unit,
     onRepeat: () -> Unit
@@ -878,24 +1032,40 @@ private fun EntryCard(
     var moveSection by remember(entry.id) { mutableStateOf(false) }
     var deleteError by remember(entry.id) { mutableStateOf(false) }
     val negative = entry.amount < 0
+    val amount = (if (negative) "-" else "+") + money(abs(entry.amount), hidden, account.currency)
+    val stacked = amount.length > 13
+    val amountContent: @Composable () -> Unit = {
+        AmountText(
+            text = amount,
+            hidden = hidden,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = if (negative) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+        )
+    }
     val title = entry.title.ifBlank { t("Sin título", "Untitled") }
     val section = entry.section.trim()
     val meta = buildList {
-        add(dayLabel(entry.date))
+        add(dayLabel(entry.date, today))
         if (section.isNotEmpty() && !section.equals(title, ignoreCase = true)) add(section)
     }.joinToString(" · ")
 
-    Column(
-        modifier = Modifier.fillMaxWidth()
+    val pad = detailPadding()
+    val vertical = pad / 2
+    SwipeEntry(
+        enabled = LocalBook.current.gestures && !menu && !confirmDelete && !moveSection && !deleteError,
+        onRepeat = onRepeat,
+        onDelete = { confirmDelete = true }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
                     onClick = onClick,
-                    onLongClick = onRepeat
+                    onLongClickLabel = t("Opciones del movimiento", "Movement options"),
+                    onLongClick = { menu = true }
                 )
-                .padding(start = 20.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                .padding(start = pad, end = 4.dp, top = vertical, bottom = vertical),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Surface(
@@ -940,15 +1110,12 @@ private fun EntryCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (stacked) amountContent()
             }
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "${if (negative) "-" else "+"}${money(abs(entry.amount), hidden, account.currency)}",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = if (negative) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1
-            )
+            if (!stacked) {
+                Spacer(Modifier.width(12.dp))
+                amountContent()
+            }
             Box {
                 IconButton(onClick = { menu = true }) {
                     Icon(
@@ -1001,10 +1168,6 @@ private fun EntryCard(
                 }
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-        )
     }
 
     if (confirmDelete) {

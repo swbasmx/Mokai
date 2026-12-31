@@ -1,6 +1,5 @@
 package mx.mokai
 
-import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.BitmapDrawable
@@ -25,7 +24,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,9 +56,7 @@ import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material.icons.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Yard
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -71,8 +67,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -91,6 +86,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -106,18 +105,10 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.size.Scale
 import java.io.File
-import java.io.FileOutputStream
-import java.io.IOException
-import java.util.UUID
-import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val MAX_PHOTO = 840
-private fun readError() = t("No se pudo leer la imagen. Prueba con otra foto.", "Couldn't read the image. Try another photo.")
-private fun saveError() = t("No se pudo guardar la foto. Inténtalo de nuevo.", "Couldn't save the photo. Try again.")
 private fun pickError() = t("No se pudo abrir el selector de fotos.", "Couldn't open the photo picker.")
 
 // Conservar los 6 primeros índices; los nuevos colores se agregan al final.
@@ -171,7 +162,7 @@ private fun coverIconNames() = listOf(
     t("Panadería", "Bakery")
 )
 
-private class CoverException(message: String, cause: Throwable? = null) : Exception(message, cause)
+private const val WIDE_RATIO = 1.45f
 
 private fun coverColor(index: Int): Color = CoverColors.getOrElse(index) { CoverColors[0] }
 
@@ -213,7 +204,7 @@ fun Cover(account: Account, modifier: Modifier = Modifier) {
     val (container, tint) = tonalCover(base)
     val shape = coverShape()
     val file = remember(account.photo) { account.photo.takeIf { it.isNotBlank() }?.let { File(it) } }
-    var photoOk by remember(account.photo) { mutableStateOf(file?.exists() == true) }
+    var photoOk by remember(account.photo) { mutableStateOf(file != null) }
 
     BoxWithConstraints(
         modifier = modifier
@@ -229,8 +220,10 @@ fun Cover(account: Account, modifier: Modifier = Modifier) {
             modifier = Modifier.size(side * 0.52f)
         )
         if (photoOk && file != null) {
-            val request = remember(file) {
-                ImageRequest.Builder(context).data(file).crossfade(true).build()
+            val pixels = maxOf(constraints.maxWidth, constraints.maxHeight).coerceIn(1, 840)
+            val request = remember(context, file, pixels) {
+                ImageRequest.Builder(context).data(file).size(pixels, pixels)
+                    .scale(Scale.FIT).crossfade(true).build()
             }
             AsyncImage(
                 model = request,
@@ -246,6 +239,14 @@ fun Cover(account: Account, modifier: Modifier = Modifier) {
 @Composable
 fun DetailCover(account: Account, progress: Float? = null, progressLabel: String? = null) {
     val book = LocalBook.current
+    val motion = LocalCoverMotion.current
+    val origin = remember(account.id) { motion.origin?.takeIf { it.first == account.id }?.second }
+    val arrival = remember(account.id) { Animatable(if (origin == null) 1f else 0f) }
+    var center by remember(account.id) { mutableStateOf<Offset?>(null) }
+    LaunchedEffect(account.id) {
+        motion.origin = null
+        if (origin != null) arrival.animateTo(1f, tween(230))
+    }
     val side = when (book.coverSize) {
         0 -> 118.dp
         2 -> 186.dp
@@ -256,7 +257,7 @@ fun DetailCover(account: Account, progress: Float? = null, progressLabel: String
         }
     }
     val outerModifier = if (book.coverShape == 2) {
-        Modifier.width(side * 1.45f).height(side)
+        Modifier.width(side * WIDE_RATIO).height(side)
     } else {
         Modifier.size(side)
     }
@@ -272,6 +273,20 @@ fun DetailCover(account: Account, progress: Float? = null, progressLabel: String
 
     Box(
         modifier = outerModifier
+            .onGloballyPositioned { coordinates ->
+                if (origin != null && center == null) center = coordinates.positionInRoot() +
+                    Offset(coordinates.size.width / 2f, coordinates.size.height / 2f)
+            }
+            .graphicsLayer {
+                val target = center
+                val distance = 1f - arrival.value
+                if (target != null && origin != null && size.width > 0f && size.height > 0f) {
+                    translationX = (origin.center.x - target.x) * distance
+                    translationY = (origin.center.y - target.y) * distance
+                    scaleX = 1f + (origin.width / size.width - 1f) * distance
+                    scaleY = 1f + (origin.height / size.height - 1f) * distance
+                }
+            }
             .semantics { contentDescription = description }
             .clickable { open = true },
         contentAlignment = Alignment.Center
@@ -348,7 +363,7 @@ fun DetailCover(account: Account, progress: Float? = null, progressLabel: String
     if (open) {
         Dialog(onDismissRequest = { open = false }) {
             val dialogModifier = if (LocalBook.current.coverShape == 2) {
-                Modifier.fillMaxWidth().aspectRatio(1.45f)
+                Modifier.fillMaxWidth().aspectRatio(WIDE_RATIO)
             } else {
                 Modifier.fillMaxWidth().aspectRatio(1f)
             }
@@ -362,41 +377,21 @@ fun DetailCover(account: Account, progress: Float? = null, progressLabel: String
 
 @Composable
 fun CoverEditor(account: Account, change: (Account) -> Unit) {
-    val appContext = LocalContext.current.applicationContext
-    val scope = rememberCoroutineScope()
-    val latestAccount by rememberUpdatedState(account)
-    val latestChange by rememberUpdatedState(change)
-    var busy by remember(account.id) { mutableStateOf(false) }
+    val ratio = if (LocalBook.current.coverShape == 2) WIDE_RATIO else 1f
+    var source by remember(account.id, account.photo) { mutableStateOf<Uri?>(null) }
     var error by remember(account.id) { mutableStateOf<String?>(null) }
     var showOptions by remember(account.id) { mutableStateOf(false) }
 
-    fun pickPhoto(uri: Uri) {
-        if (busy) return
-        busy = true
-        error = null
-        scope.launch {
-            try {
-                val targetId = latestAccount.id
-                val saved = persistCover(appContext, uri)
-                if (latestAccount.id != targetId) {
-                    withContext(Dispatchers.IO) { deleteManagedPhoto(appContext, saved) }
-                    return@launch
-                }
-                latestChange(latestAccount.copy(photo = saved))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: CoverException) {
-                error = e.message ?: readError()
-            } catch (e: Exception) {
-                error = saveError()
-            } finally {
-                busy = false
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) source = uri
+    }
+    source?.let { uri ->
+        key(account.id, account.photo, uri, ratio) {
+            CropDialog(uri, ratio, coverShape(), onCancel = { source = null }) { path ->
+                change(account.copy(photo = path))
+                source = null
             }
         }
-    }
-
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) pickPhoto(uri)
     }
 
     Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -405,7 +400,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Cover(account, Modifier.size(96.dp))
+            Cover(account, Modifier.width(96.dp).aspectRatio(ratio))
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
                     onClick = {
@@ -415,32 +410,18 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                         } catch (_: Exception) {
                             error = pickError()
                         }
-                    },
-                    enabled = !busy
-                ) {
-                    if (busy) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = LocalContentColor.current
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(t("Guardando…", "Saving…"))
-                    } else {
-                        Text(if (account.photo.isBlank()) t("Elegir foto", "Choose photo") else t("Cambiar foto", "Change photo"))
                     }
+                ) {
+                    Text(if (account.photo.isBlank()) t("Elegir foto", "Choose photo") else t("Cambiar foto", "Change photo"))
                 }
                 if (account.photo.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            val current = latestAccount
-                            if (!busy && current.photo.isNotBlank()) {
-                                error = null
-                                latestChange(current.copy(photo = ""))
-                            }
-                        },
-                        enabled = !busy
-                    ) { Text(t("Quitar foto", "Remove photo")) }
+                    OutlinedButton(onClick = {
+                        error = null
+                        source = Uri.fromFile(File(account.photo))
+                    }) { Text(t("Reencuadrar", "Reframe")) }
+                    TextButton(onClick = { change(account.copy(photo = "")) }) {
+                        Text(t("Quitar foto", "Remove photo"))
+                    }
                 }
                 Text(
                     text = if (account.photo.isBlank()) t("O elige un icono", "Or pick an icon")
@@ -496,7 +477,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
-                                        onClick = { latestChange(latestAccount.copy(icon = index)) }
+                                        onClick = { change(account.copy(icon = index)) }
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -520,7 +501,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                                     .selectable(
                                         selected = selected,
                                         role = Role.RadioButton,
-                                        onClick = { latestChange(latestAccount.copy(color = index, customCover = null)) }
+                                        onClick = { change(account.copy(color = index, customCover = null)) }
                                     ),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -539,7 +520,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                         }
                     }
                 }
-                val custom = latestAccount.customCover
+                val custom = account.customCover
                 val customLabel = t("Personalizado", "Custom")
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -551,8 +532,8 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                                 selected = custom != null,
                                 role = Role.RadioButton,
                                 onClick = {
-                                    latestChange(latestAccount.copy(
-                                        customCover = custom ?: coverColor(latestAccount).toArgb()
+                                    change(account.copy(
+                                        customCover = custom ?: coverColor(account).toArgb()
                                     ))
                                 }
                             ),
@@ -574,7 +555,7 @@ fun CoverEditor(account: Account, change: (Account) -> Unit) {
                 }
                 if (custom != null) {
                     RgbPicker(t("Color personalizado", "Custom color"), custom) {
-                        latestChange(latestAccount.copy(customCover = it))
+                        change(account.copy(customCover = it))
                     }
                 }
             }
@@ -593,7 +574,6 @@ fun coverAccent(account: Account): Color {
         accent = withContext<Color?>(Dispatchers.IO) {
             try {
                 val file = File(photoPath)
-                if (!file.exists()) return@withContext null
                 val request = ImageRequest.Builder(appContext)
                     .data(file)
                     .size(64, 64)
@@ -624,65 +604,6 @@ fun coverAccent(account: Account): Color {
     return accent ?: fallback
 }
 
-private suspend fun persistCover(context: Context, uri: Uri): String = withContext(Dispatchers.IO) {
-    val request = ImageRequest.Builder(context)
-        .data(uri)
-        .size(MAX_PHOTO, MAX_PHOTO)
-        .scale(Scale.FIT)
-        .allowHardware(false)
-        .memoryCachePolicy(CachePolicy.DISABLED)
-        .diskCachePolicy(CachePolicy.DISABLED)
-        .build()
-    val decoded: Bitmap = try {
-        val drawable = (context.imageLoader.execute(request) as? SuccessResult)?.drawable
-            ?: throw CoverException(readError())
-        drawable.toSoftwareBitmap()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: CoverException) {
-        throw e
-    } catch (e: Exception) {
-        throw CoverException(readError(), e)
-    } catch (e: OutOfMemoryError) {
-        throw CoverException(readError(), e)
-    }
-
-    val out: Bitmap = try {
-        if (maxOf(decoded.width, decoded.height) > MAX_PHOTO) decoded.scaledToFit(MAX_PHOTO) else decoded
-    } catch (e: OutOfMemoryError) {
-        throw CoverException(readError(), e)
-    }
-
-    val target = File(context.filesDir, "cover_${UUID.randomUUID()}.jpg")
-    try {
-        val ok = FileOutputStream(target).use { stream ->
-            out.compress(Bitmap.CompressFormat.JPEG, 88, stream)
-        }
-        if (!ok) throw IOException("JPEG encode failed")
-        target.absolutePath
-    } catch (e: CancellationException) {
-        target.delete()
-        throw e
-    } catch (e: Exception) {
-        target.delete()
-        throw CoverException(saveError(), e)
-    } catch (e: OutOfMemoryError) {
-        target.delete()
-        throw CoverException(saveError(), e)
-    } finally {
-        if (out !== decoded) out.recycle()
-    }
-}
-
-private fun Bitmap.scaledToFit(maxSide: Int): Bitmap {
-    val longest = maxOf(width, height)
-    if (longest <= maxSide) return this
-    val ratio = maxSide.toFloat() / longest
-    val w = (width * ratio).roundToInt().coerceAtLeast(1)
-    val h = (height * ratio).roundToInt().coerceAtLeast(1)
-    return Bitmap.createScaledBitmap(this, w, h, true)
-}
-
 private fun Drawable.toSoftwareBitmap(): Bitmap {
     if (this is BitmapDrawable) {
         val current = bitmap
@@ -695,19 +616,4 @@ private fun Drawable.toSoftwareBitmap(): Bitmap {
     setBounds(0, 0, w, h)
     draw(canvas)
     return bitmap
-}
-
-private fun deleteManagedPhoto(context: Context, path: String) {
-    if (path.isBlank()) return
-    try {
-        val root = context.filesDir.canonicalFile
-        val file = File(path).canonicalFile
-        if (file.parentFile == root &&
-            file.name.startsWith("cover_") &&
-            file.extension.equals("jpg", ignoreCase = true)
-        ) {
-            file.delete()
-        }
-    } catch (_: Exception) {
-    }
 }

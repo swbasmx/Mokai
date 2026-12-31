@@ -33,6 +33,7 @@ class Ledger(app: Application) : AndroidViewModel(app) {
         private set
     var failure by mutableStateOf(false)
         private set
+    var migrationNotice by mutableStateOf(false)
     private val pending = Channel<Book>(Channel.CONFLATED)
 
     init {
@@ -48,21 +49,41 @@ class Ledger(app: Application) : AndroidViewModel(app) {
 
     fun reload() {
         failure = false
+        migrationNotice = false
         viewModelScope.launch {
             val restored = withContext(Dispatchers.IO) {
                 runCatching {
                     val context = getApplication<Application>()
                     val book = loadBook(context)
                     val cleaned = book.purge()
-                    if (cleaned != book) storeBook(context, cleaned)
-                    val photos = (cleaned.accounts + cleaned.trash.map { it.data }).map { it.photo }.toSet()
-                    context.filesDir.listFiles()?.filter {
-                        it.name.startsWith("cover_") && it.extension == "jpg" && it.absolutePath !in photos
-                    }?.forEach { it.delete() }
-                    cleaned
+                    val migration = android.util.AtomicFile(java.io.File(context.filesDir, "pre-1.2.mokai"))
+                    val legacy = cleaned.accounts.isNotEmpty() && !context.getSharedPreferences("format", 0).getBoolean("1.2", false)
+                    var backupOk = true
+                    if (legacy && !migration.baseFile.exists()) {
+                        backupOk = runCatching {
+                            val stream = migration.startWrite()
+                            try {
+                                exportArchive(cleaned, stream)
+                                migration.finishWrite(stream)
+                            } catch (e: Exception) {
+                                runCatching { migration.failWrite(stream) }
+                                throw e
+                            }
+                        }.isSuccess
+                    }
+                    if (backupOk) {
+                        if (legacy || cleaned != book) storeBook(context, cleaned)
+                        context.getSharedPreferences("format", 0).edit().putBoolean("1.2", true).apply()
+                        val photos = (cleaned.accounts + cleaned.trash.map { it.data }).map { it.photo }.toSet()
+                        context.filesDir.listFiles()?.filter {
+                            it.name.startsWith("cover_") && it.extension == "jpg" && it.absolutePath !in photos &&
+                                System.currentTimeMillis() - it.lastModified() > 86_400_000L
+                        }?.forEach { it.delete() }
+                    }
+                    cleaned to !backupOk
                 }
             }
-            restored.onSuccess { applyBook(it) }.onFailure { failure = true }
+            restored.onSuccess { (book, warn) -> migrationNotice = warn; applyBook(book) }.onFailure { failure = true }
         }
     }
 
@@ -109,7 +130,9 @@ class MainActivity : FragmentActivity() {
                         }
                     }
                 }
-            } else SecurityGate(this@MainActivity) { Mokai(book, dark, ledger.failure, ledger::change) }
+            } else SecurityGate(this@MainActivity) {
+                Mokai(book, dark, ledger.failure, ledger.migrationNotice, ledger::change) { ledger.migrationNotice = false }
+            }
         }
     }
 }
@@ -117,17 +140,21 @@ class MainActivity : FragmentActivity() {
 val LocalBook = compositionLocalOf { Book() }
 val LocalRepeat = staticCompositionLocalOf<(Entry) -> Unit> { {} }
 val LocalExtra = staticCompositionLocalOf<(String) -> Unit> { {} }
+val LocalQuickAccount = staticCompositionLocalOf<(Account, Boolean) -> Unit> { { _, _ -> } }
+class CoverMotion { var origin: Pair<String, androidx.compose.ui.geometry.Rect>? = null }
+val LocalCoverMotion = staticCompositionLocalOf { CoverMotion() }
 
 private data class Movement(val entry: Entry?, val negative: Boolean, val section: String,
     val seed: Entry? = null, val full: Boolean = entry != null)
 
 @Composable
-private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) -> Unit) {
+private fun Mokai(book: Book, dark: Boolean, failure: Boolean, migrationNotice: Boolean, change: (Book) -> Unit, onMigrationNotice: () -> Unit) {
     var settings by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<String?>(null) }
     var form by remember { mutableStateOf<Kind?>(null) }
     var transaction by remember { mutableStateOf<Movement?>(null) }
     var extra by remember { mutableStateOf("") }
+    var review by remember { mutableStateOf<Pair<Account, List<String>>?>(null) }
     val account = book.accounts.find { it.id == selected }
     val kind = form
     val entry = transaction
@@ -138,6 +165,13 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
     val scope = rememberCoroutineScope()
     val latest by rememberUpdatedState(book)
     val haptic = LocalHapticFeedback.current
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(migrationNotice) {
+        if (migrationNotice) {
+            host.showSnackbar(t("No se pudo crear copia preventiva. Se reintentará al reabrir.", "Could not create backup copy. It will retry on reopen."))
+            onMigrationNotice()
+        }
+    }
     fun commit(next: Book, message: String, undo: Boolean) {
         change(next)
         if (book.haptics) haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -150,7 +184,8 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
         }
     }
     val open: (Account) -> Unit = { selected = it.id }
-    val save: (Account) -> Unit = { updated ->
+    val persist: (Account) -> Unit = { updated ->
+        Drafts.saved(updated)
         val next = book.withAccount(updated)
         val deleted = next.trash.size > book.trash.size
         when {
@@ -162,6 +197,14 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
         selected = updated.id
         form = null
         transaction = null
+    }
+    val save: (Account) -> Unit = { updated ->
+        if (account != null && account.historyOrder != updated.historyOrder) {
+            change(book.copy(accounts = book.accounts.map { if (it.id == updated.id) updated else it }))
+        } else if (review == null) {
+            val reasons = updated.reviewReasons(account)
+            if (reasons.isEmpty()) persist(updated) else review = updated to reasons
+        }
     }
     val back: () -> Unit = {
         when {
@@ -176,7 +219,12 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
         transaction = Movement(null, item.amount < 0, item.section, item)
     } }
     val requestExtra: (String) -> Unit = remember { { extra = it } }
-    CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat, LocalExtra provides requestExtra) {
+    val quickAccount: (Account, Boolean) -> Unit = remember { { item, negative ->
+        selected = item.id
+        transaction = Movement(null, negative, "")
+    } }
+    val motion = remember { CoverMotion() }
+    CompositionLocalProvider(LocalBook provides book, LocalRepeat provides repeat, LocalExtra provides requestExtra, LocalQuickAccount provides quickAccount, LocalCoverMotion provides motion) {
     MaterialTheme(colorScheme = mokaiColors(book, dark, accent)) {
         Scaffold(snackbarHost = { SnackbarHost(host) }, bottomBar = {
             if (root) NavigationBar {
@@ -190,6 +238,7 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
                     account != null && entry?.full == true -> MovementForm(account, entry.entry, entry.negative, entry.section, save, back, entry.seed)
                     account != null -> states.SaveableStateProvider(account.id) {
                         Detail(account, book.hidden, save, back, { form = account.kind }, {
+                        Drafts.deleted(context, account.id)
                         commit(book.copy(accounts = book.accounts.filterNot { it.id == account.id },
                             trash = listOf(Removed(account, true)) + book.trash), t("Cuenta eliminada", "Account deleted"), true)
                         selected = null
@@ -205,6 +254,15 @@ private fun Mokai(book: Book, dark: Boolean, failure: Boolean, change: (Book) ->
                     }
                     settings -> states.SaveableStateProvider("settings") { Settings(book, change, open) }
                     else -> states.SaveableStateProvider("home") { Home(book, change, open) { form = it } }
+                }
+                review?.let { pending ->
+                    AlertDialog(onDismissRequest = { review = null },
+                        title = { Text(t("Revisa antes de guardar", "Review before saving")) },
+                        text = { Text(pending.second.joinToString("\n\n")) },
+                        dismissButton = { TextButton({ review = null }) { Text(t("Volver", "Back")) } },
+                        confirmButton = { TextButton({
+                            if (review != null) { review = null; persist(pending.first) }
+                        }) { Text(t("Guardar", "Save")) } })
                 }
                 if (failure) AlertDialog(onDismissRequest = {}, title = { Text(t("Cambios sin guardar", "Unsaved changes")) },
                     text = { Text(t("Revisa el espacio disponible antes de cerrar Mokai.", "Check your available storage before closing Mokai.")) },

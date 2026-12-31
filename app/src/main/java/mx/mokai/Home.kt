@@ -3,6 +3,10 @@
 package mx.mokai
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -216,11 +220,12 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
         }.sortedWith(comparator)
     }
 
+    val margin = when(book.density) { 0 -> 12.dp; 2 -> 20.dp; else -> 16.dp }
     Box(Modifier.fillMaxSize()) {
         LazyVerticalGrid(
             columns = if (book.grid) GridCells.Adaptive(minSize = 136.dp) else GridCells.Fixed(1),
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
+            contentPadding = PaddingValues(start = margin, end = margin, top = 8.dp, bottom = 116.dp),
             horizontalArrangement = Arrangement.spacedBy(if (book.grid) 12.dp else 0.dp),
             verticalArrangement = Arrangement.spacedBy(if (book.grid) 12.dp else 8.dp)
         ) {
@@ -275,19 +280,7 @@ fun Home(book: Book, change: (Book) -> Unit, open: (Account) -> Unit, create: (K
                     key = { it.id },
                     span = { GridItemSpan(if (book.grid) 1 else maxLineSpan) }
                 ) { account ->
-                    if (book.grid) {
-                        AccountTile(
-                            account = account,
-                            hidden = hidden,
-                            onOpen = { open(account) }
-                        )
-                    } else {
-                        AccountRow(
-                            account = account,
-                            hidden = hidden,
-                            onOpen = { open(account) }
-                        )
-                    }
+                    HomeAccount(account,book) { open(account) }
                 }
             }
         }
@@ -697,17 +690,51 @@ private fun EmptyState(hasAccounts: Boolean, onClear: () -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
+private fun HomeAccount(account: Account, book: Book, onOpen: () -> Unit) {
+    var expanded by remember(account.id) { mutableStateOf(false) }
+    val quick = LocalQuickAccount.current
+    val label = t("Acciones rápidas", "Quick actions")
+    val motion = LocalCoverMotion.current
+    val bounds = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val thumbnail = Modifier.onGloballyPositioned { bounds[0] = it.boundsInRoot() }
+    Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).combinedClickable(
+        role = Role.Button, onLongClickLabel = if (book.gestures) label else null,
+        onLongClick = if (book.gestures) ({ expanded = true }) else null,
+        onClick = { motion.origin = bounds[0]?.let { account.id to it }; onOpen() }
+    )) {
+        if (book.grid) AccountTile(account,book.hidden,thumbnail) else AccountRow(account,book.hidden,thumbnail)
+        Box(Modifier.align(if (book.grid) Alignment.TopEnd else Alignment.CenterEnd)) {
+            IconButton(onClick = { expanded = true }) {
+                Surface(shape = CircleShape, color = if (book.grid) MaterialTheme.colorScheme.surface else Color.Transparent) {
+                    Icon(Icons.Rounded.MoreVert, "$label: ${account.name}", Modifier.padding(4.dp))
+                }
+            }
+            DropdownMenu(expanded, { expanded = false }) {
+                if (account.kind != Kind.PROJECT) DropdownMenuItem(text = {
+                    Text(when {
+                        account.kind == Kind.SAVING -> t("Retirar", "Withdraw")
+                        account.owedToMe -> t("Cobrar", "Collect")
+                        else -> t("Abonar", "Pay")
+                    })
+                },enabled = account.balance > 0, onClick = { expanded = false; quick(account,true) })
+                DropdownMenuItem(text = { Text(movementTitle(account,false,"")) }, onClick = { expanded = false; quick(account,false) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountRow(account: Account, hidden: Boolean, thumbnail: Modifier) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .clickable(role = Role.Button, onClick = onOpen)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(start = 4.dp, end = 48.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Cover(account, Modifier.size(64.dp))
+        Cover(account, thumbnail.size(when(LocalBook.current.density) { 0 -> 48.dp; 2 -> 64.dp; else -> 56.dp }))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -754,15 +781,14 @@ private fun AccountRow(account: Account, hidden: Boolean, onOpen: () -> Unit) {
 }
 
 @Composable
-private fun AccountTile(account: Account, hidden: Boolean, onOpen: () -> Unit) {
+private fun AccountTile(account: Account, hidden: Boolean, thumbnail: Modifier) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .clickable(role = Role.Button, onClick = onOpen)
             .padding(bottom = 6.dp)
     ) {
-        Cover(account, Modifier.fillMaxWidth().aspectRatio(1f))
+        Cover(account, thumbnail.fillMaxWidth().aspectRatio(1f))
         Spacer(Modifier.height(10.dp))
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 2.dp),
@@ -821,7 +847,7 @@ private fun GoalProgress(account: Account, hidden: Boolean, modifier: Modifier =
     if (goal <= 0L) return
     val rawRatio = account.balance.toDouble() / goal.toDouble()
     val ratio = rawRatio.coerceIn(0.0, 1.0).toFloat()
-    val percent = (rawRatio * 100).roundToInt().coerceIn(0, 100)
+    val percent = account.progressPercent() ?: return
     Column(modifier.fillMaxWidth()) {
         LinearProgressIndicator(
             progress = { ratio },
@@ -1015,6 +1041,7 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
         }
         Spacer(Modifier.height(12.dp))
         AppearanceSettings(book, change)
+        LauncherIconSettings()
 
         SectionTitle(t("Privacidad y vista", "Privacy and display"))
         Surface(
@@ -1047,9 +1074,11 @@ fun Settings(book: Book, change: (Book) -> Unit, open: (Account) -> Unit) {
 
         SectionTitle(t("Seguridad", "Security"))
         SecuritySettings(book, change)
+        ToggleRow(t("Gestos", "Gestures"), t("Desliza para repetir o eliminar. Mantén pulsada una cuenta para ver acciones.", "Swipe to repeat or delete. Hold an account for quick actions."),book.gestures) { change(book.copy(gestures = it)) }
 
         SectionTitle(t("Datos y preferencias", "Data and preferences"))
         BackupSettings(book, change)
+        AutoBackupSettings()
         LanguageSettings(book, change)
         TrashSettings(book, change)
 

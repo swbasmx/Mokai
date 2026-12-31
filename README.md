@@ -12,21 +12,23 @@ App Android nativa para llevar finanzas personales de forma local, clara y priva
 
 - **Cuentas locales** para organizar deudas, inversión y ahorro.
 - **Una moneda por cuenta**, sin conversión automática.
-- **Movimientos y metas** con historial, filtros y resumen; progreso integrado en la portada.
-- **Búsqueda desde la barra superior** y acciones circulares compactas.
+- **Movimientos y metas** con historial por cuenta (recientes primero, incluso en el mismo día), filtros y resumen; progreso integrado en la portada.
+- **Gestos opcionales** en historial: derecha repite, izquierda solicita borrado.
+- **Borradores privados** guardados hasta 24 h y recorte de fotos.
+- **Seis iconos** de app y búsqueda desde la barra superior con acciones circulares compactas.
 - **Papelera** con purga al abrir después de 30 días.
 - **Exportación** a PDF y CSV.
 - **Bloqueo optativo** para proteger el acceso.
-- **Copias de seguridad** en archivos `.mokai`, con contraseña opcional.
+- **Copias automáticas** semanales/mensuales optativas, sin cifrado, en carpeta elegida (se conservan las 5 últimas). **Copias manuales** `.mokai` con cifrado opcional.
 - Sin anuncios, sin cuentas en la nube y sin Google Play.
 
 ## Descarga
 
-Versión **1.1.0**. Requiere **Android 8+**.
+Versión **1.2.0** (ARM32). Requiere **Android 8+**.
 
 - [Mokai-armeabi-v7a.apk](https://github.com/swbasmx/Mokai/releases/latest/download/Mokai-armeabi-v7a.apk)
 
-Usa este APK en Android de 32 bits. Para actualizar, crea una copia en Ajustes e instala el APK sobre la versión anterior, sin desinstalar. La suma SHA-256 está en [GitHub Releases](https://github.com/swbasmx/Mokai/releases/latest).
+Usa este APK en Android de 32 bits (`armeabi-v7a`). Para actualizar, crea una copia en Ajustes e instala el APK sobre la versión anterior, sin desinstalar. La suma SHA-256 está en [GitHub Releases](https://github.com/swbasmx/Mokai/releases/latest).
 
 ## Compilación
 

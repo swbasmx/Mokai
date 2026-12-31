@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+
+- Historial por cuenta ordenado con movimientos recientes primero, incluso en el mismo día.
+- Gestos opcionales en historial: derecha repite movimiento, izquierda solicita borrado.
+- Borradores privados de registro guardados hasta 24 h y recorte de fotos.
+- Seis iconos de app para elegir.
+- Copias automáticas optativas semanales/mensuales en carpeta elegida, sin cifrado (se conservan las 5 últimas).
+- Copias manuales `.mokai` con cifrado opcional.
+- Distribución ARM32 (`armeabi-v7a`).
+
 ## 1.1.0
 
 - Rediseño de detalle para aprovechar el espacio vertical.

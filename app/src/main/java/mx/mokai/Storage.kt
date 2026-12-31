@@ -11,13 +11,13 @@ import java.time.format.DateTimeFormatter
 private const val BOOK_FILE = "book.json"
 private val ISO_DATE: DateTimeFormatter = DateTimeFormatter.ISO_LOCAL_DATE
 
-fun loadBook(context: Context): Book {
+@Synchronized fun loadBook(context: Context): Book {
     val file = AtomicFile(File(context.filesDir, BOOK_FILE))
     if (!file.baseFile.exists() && !File(context.filesDir, "$BOOK_FILE.bak").exists()) return Book()
     return decodeBook(String(file.readFully(), Charsets.UTF_8))
 }
 
-fun storeBook(context: Context, book: Book) {
+@Synchronized fun storeBook(context: Context, book: Book) {
     val file = AtomicFile(File(context.filesDir, BOOK_FILE))
     val out = file.startWrite()
     try {
@@ -44,6 +44,7 @@ internal fun encodeBook(book: Book): String {
                     .put("date", entry.date.format(ISO_DATE))
                     .put("section", entry.section)
                     .put("id", entry.id)
+                    .put("createdAt", entry.createdAt)
             )
         }
 
@@ -59,6 +60,7 @@ internal fun encodeBook(book: Book): String {
                 .put("color", account.color)
                 .put("customCover", account.customCover)
                 .put("currency", account.currency)
+                .put("historyOrder", account.historyOrder)
                 .put("owedToMe", account.owedToMe)
                 .put("goal", account.goal)
                 .put("sections", sections)
@@ -78,6 +80,7 @@ internal fun encodeBook(book: Book): String {
         .put("trash",trash)
         .put("intensity",book.intensity)
         .put("density",book.density)
+        .put("gestures",book.gestures)
         .put("language",book.language)
         .put("defaultCurrency",book.defaultCurrency)
         .put("accounts", accounts)
@@ -121,7 +124,8 @@ internal fun decodeBook(text: String): Book {
                 title = e.getString("title"),
                 date = LocalDate.parse(e.getString("date"), ISO_DATE),
                 section = e.getString("section"),
-                id = e.getString("id")
+                id = e.getString("id"),
+                createdAt = e.optLong("createdAt", j.toLong())
             )
         }
 
@@ -136,6 +140,7 @@ internal fun decodeBook(text: String): Book {
             color = o.getInt("color"),
             customCover = if (o.isNull("customCover")) null else o.getInt("customCover"),
             currency = o.optString("currency", "MXN").also { require(it in currencies) },
+            historyOrder = o.optInt("historyOrder",0).coerceIn(0,3),
             owedToMe = o.getBoolean("owedToMe"),
             goal = o.getLong("goal"),
             sections = sections,
@@ -155,6 +160,7 @@ internal fun decodeBook(text: String): Book {
         accounts = accounts.take(active), trash = trash,
         intensity = root.optInt("intensity",1).coerceIn(0,3),
         density = root.optInt("density",1).coerceIn(0,2),
+        gestures = root.optBoolean("gestures", true),
         language = root.optString("language","auto").also { require(it in listOf("auto","es","en")) },
         defaultCurrency = root.optString("defaultCurrency","MXN").also { require(it in currencies) },
         grid = root.getBoolean("grid"),

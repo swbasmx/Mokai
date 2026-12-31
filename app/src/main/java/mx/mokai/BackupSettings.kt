@@ -42,6 +42,7 @@ fun BackupSettings(book: Book, change: (Book) -> Unit) {
     var unlock by remember { mutableStateOf("") }
     var lastBackup by remember { mutableStateOf(prefs.getString("last_backup", null)) }
     val previous = remember { AtomicFile(File(context.filesDir, "previous.mokai")) }
+    val migration = remember { AtomicFile(File(context.filesDir, "pre-1.2.mokai")) }
 
     val lastBackupLabel = lastBackup?.let { t("Último respaldo: $it", "Last backup: $it") }
         ?: t("Aún no has guardado una copia.", "No backup saved yet.")
@@ -227,6 +228,9 @@ fun BackupSettings(book: Book, change: (Book) -> Unit) {
                     }
                     if (previous.baseFile.exists()) TextButton({ inspect({ previous.openRead() }) }) {
                         Text(t("Recuperar estado anterior", "Recover previous state"))
+                    }
+                    if (migration.baseFile.exists()) TextButton({ inspect({ migration.openRead() }) }) {
+                        Text(t("Recuperar copia previa a 1.2", "Recover pre-1.2 backup"))
                     }
                 }
                 if (status.isNotEmpty()) Text(status)

@@ -37,6 +37,7 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.UUID
 import kotlin.math.abs
+import org.json.JSONObject
 
 @Composable
 fun AccountForm(
@@ -76,6 +77,34 @@ fun AccountForm(
     var projectSection by rememberSaveable(kind, stateKey) { mutableStateOf("") }
     var attemptedSubmit by rememberSaveable(kind, stateKey) { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
+    val firstEntry = remember(original) { original?.entries?.minOfOrNull { it.date } }
+    val startError = if (firstEntry != null && date > firstEntry)
+        t("El inicio no puede ser posterior al primer movimiento (${firstEntry.display()}).",
+            "The start date cannot follow the first transaction (${firstEntry.display()}).") else null
+    val session = rememberDraft(stateKey, "account:$kind:${original?.currency}", cancel, snapshot = {
+        JSONObject().put("currency", currency).put("name", nameText).put("note", noteText)
+            .put("date", date.toString()).put("owed", owedToMe).put("initial", initialText)
+            .put("interestOn", interestEnabled).put("interest", interestText).put("prepaid", prepaidText)
+            .put("goal", goalText).put("target", target?.toString()).put("section", projectSection)
+            .put("photo", draft.photo).put("icon", draft.icon).put("color", draft.color).put("cover", draft.customCover)
+    }) { data ->
+        currency = original?.currency ?: data.optString("currency", initialCurrency)
+        nameText = data.optString("name")
+        noteText = data.optString("note")
+        date = data.draftDate(date)
+        owedToMe = data.optBoolean("owed")
+        initialText = data.optString("initial")
+        interestEnabled = data.optBoolean("interestOn")
+        interestText = data.optString("interest")
+        prepaidText = data.optString("prepaid")
+        goalText = data.optString("goal")
+        target = runCatching { LocalDate.parse(data.optString("target")) }.getOrNull()
+        projectSection = data.optString("section")
+        draft = draft.copy(photo = data.optString("photo"), icon = data.optInt("icon", draft.icon),
+            color = data.optInt("color", draft.color), customCover = data.optString("cover").toIntOrNull())
+    }
+    if (!session.ready) return
+    LaunchedEffect(submitted) { if (submitted) { kotlinx.coroutines.delay(600); submitted = false } }
 
     fun submit() {
         if (submitted) return
@@ -208,7 +237,7 @@ fun AccountForm(
         goalError = goalErr
         targetError = targetErr
         attemptedSubmit = true
-        if (listOfNotNull(nameErr, initialErr, interestErr, prepaidErr, goalErr, targetErr).isNotEmpty()) return
+        if (listOfNotNull(nameErr, initialErr, interestErr, prepaidErr, goalErr, targetErr, startError).isNotEmpty()) return
 
         val base = draft.copy(
             kind = kind,
@@ -284,7 +313,7 @@ fun AccountForm(
             }
         }
         submitted = true
-        save(result)
+        session.submit(result, save)
     }
 
     val hasVisibleErrors = attemptedSubmit &&
@@ -426,7 +455,7 @@ fun AccountForm(
                 DateField(
                     label = t("Fecha de inicio", "Start date"),
                     date = date,
-                    error = null,
+                    error = startError,
                     onClick = {
                         openDatePicker(context, date) { picked ->
                             date = picked
@@ -709,7 +738,7 @@ fun MovementForm(
         mutableStateOf(original?.title?.isNotBlank() == true || seedTitleEdited)
     }
     var date by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) {
-        mutableStateOf(original?.date ?: newSeed?.date ?: LocalDate.now())
+        mutableStateOf(original?.date ?: newSeed?.date ?: LocalDate.now().coerceAtLeast(account.date))
     }
     var dateError by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) { mutableStateOf<String?>(null) }
     var sectionText by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) {
@@ -718,6 +747,20 @@ fun MovementForm(
     var banner by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) { mutableStateOf<String?>(null) }
     var showDeleteDialog by rememberSaveable(keyAccount, keyOriginal, negative, keySeed) { mutableStateOf(false) }
     var submitted by remember { mutableStateOf(false) }
+    val transfer = newSeed?.id?.takeIf { it.startsWith("draft:") }?.removePrefix("draft:")
+    val slot = transfer ?: movementKey(account, negative, section, original, null)
+    val session = rememberDraft(account.id, slot, cancel, handoff = transfer != null, snapshot = {
+        JSONObject().put("full", true).put("amount", amountText).put("title", titleText)
+            .put("edited", titleEdited).put("date", date.toString()).put("section", sectionText)
+    }) { data ->
+        amountText = data.optString("amount")
+        titleText = data.optString("title", initialTitle)
+        titleEdited = data.optBoolean("edited")
+        sectionText = data.optString("section")
+        date = data.draftDate(date)
+    }
+    if (!session.ready) return
+    LaunchedEffect(submitted) { if (submitted) { kotlinx.coroutines.delay(600); submitted = false } }
 
     val fallbackTitle = movementTitle(account, negative, sectionText.trim())
 
@@ -780,7 +823,8 @@ fun MovementForm(
             title = cleanTitle,
             date = date,
             section = cleanSection,
-            id = entryId ?: UUID.randomUUID().toString()
+            id = entryId ?: UUID.randomUUID().toString(),
+            createdAt = original?.createdAt ?: System.currentTimeMillis()
         )
         val exists = entryId != null && account.entries.any { it.id == entryId }
         val updatedEntries = if (exists) {
@@ -814,7 +858,7 @@ fun MovementForm(
         } else {
             banner = null
             submitted = true
-            save(updatedAccount)
+            session.submit(updatedAccount, save)
         }
     }
 
@@ -831,7 +875,7 @@ fun MovementForm(
         } else {
             banner = null
             submitted = true
-            save(updatedAccount)
+            session.submit(updatedAccount, save)
         }
     }
 
